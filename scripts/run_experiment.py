@@ -57,8 +57,8 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--evaluate", action="store_true",
                     help="after the runs, compute metrics on them (scripts.evaluate) and write a report")
     ap.add_argument("--gold-q1", default=None,
-                    help="for --evaluate; default gold/q1_gold.csv, else gold/q1_gold_draft.csv")
-    ap.add_argument("--gold-q2", default=None, help="for --evaluate; default gold/q2_gold.csv if it exists")
+                    help="for --evaluate: path, auto (gold/q1_gold.csv, else the draft) or none")
+    ap.add_argument("--gold-q2", default=None, help="for --evaluate: path, auto (gold/q2_gold.csv if it exists) or none")
     ap.add_argument("--report-out", default=None, help="for --evaluate; default reports/<timestamp>")
     args = ap.parse_args(argv)
 
@@ -113,19 +113,9 @@ def evaluate_runs(run_dirs: list[str], args, n_all: int) -> None:
 
     from scripts.evaluate import main as evaluate_main
 
-    root = Path(__file__).resolve().parents[1] / "gold"
-    gold_q1 = args.gold_q1
-    if gold_q1 is None:
-        gold_q1 = next((str(p) for p in (root / "q1_gold.csv", root / "q1_gold_draft.csv") if p.exists()), None)
-        if gold_q1 and gold_q1.endswith("draft.csv"):
-            print("\nNote: gold/q1_gold.csv not found; scoring Q1 against the unreviewed draft.")
-    gold_q2 = args.gold_q2 or (str(root / "q2_gold.csv") if (root / "q2_gold.csv").exists() else None)
     report = args.report_out or str(Path("reports") / datetime.now().strftime("%Y%m%d-%H%M%S"))
     argv = ["--runs", *run_dirs, "--n-all", str(n_all), "--out", report]
-    if gold_q1:
-        argv += ["--gold-q1", gold_q1]
-    if gold_q2:
-        argv += ["--gold-q2", gold_q2]
+    argv += ["--gold-q1", args.gold_q1 or "auto", "--gold-q2", args.gold_q2 or "auto", "--data", args.data]
     print("\n=== evaluate ===")
     evaluate_main(argv)
 

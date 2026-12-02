@@ -91,13 +91,25 @@ def cost_summary(run: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- Q1
-def q1_gold_answer(gold: pd.DataFrame) -> pd.DataFrame:
-    g = gold[gold["is_child"].astype(bool)]
-    return (g.assign(harm=g["harm_reported"].eq("yes"))
+def _harm(s: pd.Series) -> pd.Series:
+    """'yes' -> 1.0, 'no' -> 0.0, blank -> NaN (left out of the rate)."""
+    t = s.astype(str).str.strip().str.lower()
+    return t.map({"yes": 1.0, "no": 0.0})
+
+
+def q1_answer(rows: pd.DataFrame) -> pd.DataFrame:
+    """Q1 answer from row-level labels (children's-product rows with hazard_type, harm_reported)."""
+    r = rows[rows["hazard_type"].notna()]
+    return (r.assign(harm=_harm(r["harm_reported"]))
              .groupby("hazard_type").agg(n=(ID, "count"), harm_rate=("harm", "mean")).reset_index())
 
 
+def q1_gold_answer(gold: pd.DataFrame) -> pd.DataFrame:
+    return q1_answer(gold[gold["is_child"].astype(bool)])
+
+
 def q1_metrics(run: dict, gold: pd.DataFrame) -> dict:
+    """gold: semop.eval.gold.load_gold output (labelled rows only; may cover part of 2026)."""
     gold = gold.set_index(ID)
     out = {}
     filt = run["outputs"]["child_filter"].set_index(ID)["decision"].astype(bool)
@@ -108,21 +120,30 @@ def q1_metrics(run: dict, gold: pd.DataFrame) -> dict:
     pred_child = filt.reindex(gold.index).fillna(False).astype(bool)
     out["child_filter"] = binary_prf(gold["is_child"].astype(bool), pred_child)
 
-    ext = run["outputs"]["q1_extract"].set_index(ID)
+    ext = run["outputs"]["q1_extract"].drop_duplicates(ID).set_index(ID)
     both = gold.index[gold["is_child"].astype(bool) & pred_child]
     both = both.intersection(ext.index)
-    out["hazard_type"] = macro_f1(gold.loc[both, "hazard_type"], ext.loc[both, "hazard_type"])
-    out["harm_reported"] = binary_prf(gold.loc[both, "harm_reported"].astype(str).str.lower().eq("yes"),
-                                      ext.loc[both, "harm_reported"].astype(str).str.lower().eq("yes"))
+    hz = both[gold.loc[both, "hazard_type"].notna().to_numpy()]
+    out["hazard_type"] = macro_f1(gold.loc[hz, "hazard_type"], ext.loc[hz, "hazard_type"])
+    hm = both[gold.loc[both, "harm_reported"].notna().to_numpy()]
+    out["harm_reported"] = binary_prf(_harm(gold.loc[hm, "harm_reported"]).eq(1.0),
+                                      _harm(ext.loc[hm, "harm_reported"]).eq(1.0))
 
-    pred_final = run["final"]
+    # The predicted answer is rebuilt from row-level outputs on the evaluated recalls, so a gold
+    # file that covers only part of 2026 is compared with the run's answer on the same part.
+    # On full coverage this equals the run's final.csv.
+    pred_ids = gold.index[pred_child.to_numpy()].intersection(ext.index)
+    pred_final = q1_answer(ext.loc[pred_ids, ["hazard_type", "harm_reported"]].reset_index())
     gold_final = q1_gold_answer(gold.reset_index())
     pc = pred_final.set_index("hazard_type")["n"]
     gc = gold_final.set_index("hazard_type")["n"]
     types = pc.index.union(gc.index)
     mae = float((pc.reindex(types, fill_value=0) - gc.reindex(types, fill_value=0)).abs().mean())
-    pred_rate = float((pred_final["n"] * pred_final["harm_rate"]).sum() / pred_final["n"].sum()) if len(pred_final) else 0.0
-    gold_rate = float((gold_final["n"] * gold_final["harm_rate"]).sum() / gold_final["n"].sum()) if len(gold_final) else 0.0
+    pred_rate = _harm(ext.loc[pred_ids, "harm_reported"]).mean() if len(pred_ids) else 0.0
+    gold_child = gold[gold["is_child"].astype(bool)]
+    gold_rate = _harm(gold_child["harm_reported"]).mean() if len(gold_child) else 0.0
+    pred_rate = 0.0 if pred_rate != pred_rate else float(pred_rate)
+    gold_rate = 0.0 if gold_rate != gold_rate else float(gold_rate)
     out["final_answer"] = {"count_mae": mae, "n_types": len(types),
                            "pred_children": int(pred_final["n"].sum()), "gold_children": int(gold_final["n"].sum()),
                            "pred_harm_rate_pct": 100 * pred_rate, "gold_harm_rate_pct": 100 * gold_rate,
@@ -141,7 +162,7 @@ def q2_metrics(run: dict, gold: pd.DataFrame) -> dict:
     out["repeated"] = binary_prf(gold.loc[ids, "repeated"].astype(bool), pred_rep.loc[ids])
 
     def top(rep: pd.Series, haz: pd.Series):
-        h = haz[rep]
+        h = haz[rep].dropna()
         return h.value_counts().idxmax() if len(h) else None
 
     p_rate, g_rate = float(pred_rep.loc[ids].mean()), float(gold.loc[ids, "repeated"].astype(bool).mean())

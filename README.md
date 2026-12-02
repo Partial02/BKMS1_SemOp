@@ -16,15 +16,19 @@ semop/
   llm.py              Anthropic / OpenAI / Mock 클라이언트 (캐시 없음)
   prompts.py, parsing.py, predicates.py, schema.py, data.py, pricing.py, mock.py
   eval/metrics.py     F1, Macro-F1, 최종 답 오차, 계획 간 일치율, 비용 요약
+  eval/gold.py        정답 파일 형식·정규화·검증, 라벨러 간 일치도(Cohen's kappa)
 pipelines/recalls.py  Q1·Q2 지시문, 라벨, 6개 실행 계획
 scripts/
   run_experiment.py   계획 실행(실제 API 또는 --dry-run)
   evaluate.py         지표 계산과 답 정리 → reports/<…>/report.md, summary.csv, operators.csv, q1/q2_answers.csv
   build_gold.py       정답 초안 생성(다른 모델로 2차 라벨링, 검수 대상 추출)
+  gold_tools.py       라벨링 시트 생성(sheet), 정답 파일 검사(check), 라벨러 간 일치도(agree)
 baselines/
   b2_postgres.sql, run_b2.py   B2: 비LLM SQL
   b3_lotus.py                  B3: LOTUS (미검증, 아래 참고)
-gold/q1_gold_draft.csv  Q1 정답 초안 (검수 전)
+gold/                   정답 파일: q1_gold.csv, q2_gold.csv(확정본, 채점에 자동 사용), annotators/(라벨러별),
+                        q1_gold_draft.csv(초안). 형식과 작업 순서는 gold/README.md
+.github/workflows/      push마다 오프라인 테스트 + 정답 파일 검사
 tests/                  모의 LLM으로 돌리는 테스트
 ```
 
@@ -148,14 +152,17 @@ python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 --ev
 python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 --evaluate
 ```
 
-- 정답 파일은 지정하지 않으면 `gold/q1_gold.csv`, 없으면 `gold/q1_gold_draft.csv`(초안이라고 경고 출력), Q2는 `gold/q2_gold.csv`가 있을 때만 씁니다. `--gold-q1`, `--gold-q2`, `--report-out`으로 바꿀 수 있습니다.
+- 정답 파일은 지정하지 않으면 `gold/q1_gold.csv`, 없으면 `gold/q1_gold_draft.csv`(초안이라고 경고 출력), Q2는 `gold/q2_gold.csv`가 있을 때만 씁니다. `--gold-q1`, `--gold-q2`에 경로나 `none`을 주어 바꿀 수 있고, 리포트 위치는 `--report-out`입니다.
+- 정답 파일은 읽을 때 검사·정규화합니다(`TRUE`/`yes`/`1` 같은 표기, 대소문자 차이 허용). 형식 오류가 있으면 채점을 멈추고 이유를 출력합니다. 일부만 라벨링된 파일은 라벨이 있는 리콜만으로 채점합니다.
 - 최적화 효과와 계획 간 일치율은 **같은 명령에서 최적화 전 계획(Q1 또는 Q2)도 함께 돌렸을 때만** 계산됩니다.
 
 **방법 B: 여러 번에 나눠 돌린 run을 한꺼번에.** 실험이 다 끝난 뒤 최종 표를 만들 때 씁니다(B2·B3 run도 같은 폴더에 있으면 함께 평가).
 
 ```bash
-python -m scripts.evaluate --runs runs --gold-q1 gold/q1_gold.csv --gold-q2 gold/q2_gold.csv --n-all 10114 --out reports/final
+python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 ```
+
+**방법 C: 정답을 나중에 올렸을 때.** 팀원이 `gold/q1_gold.csv`, `gold/q2_gold.csv`를 push하면 `git pull` 후 방법 B를 그대로 다시 실행합니다. API를 다시 호출하지 않고 이미 저장된 run의 행 단위 출력으로 채점합니다. 단 `runs/`는 git에 올라가지 않으므로 실험을 돌린 PC에서 실행하거나, run 폴더를 따로 공유해야 합니다. 정답 파일 만들기·검사·일치도는 [gold/README.md](gold/README.md)를 보세요.
 
 - `--runs`에는 run 폴더, 상위 폴더(`runs`: 바로 아래 run 폴더 전부), 글롭(`runs/2026*_Q1*`)을 줄 수 있습니다. 글롭은 스크립트가 직접 펼치므로 PowerShell에서도 그대로 됩니다.
 - `runs/dry_run/`은 `runs`의 바로 아래 run 폴더가 아니라서 포함되지 않습니다. 시험 실행은 `runs_smoke/`에 따로 두었으므로 섞이지 않습니다.
@@ -229,6 +236,7 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 ## 주의
 
+- 확정 정답(`gold/q1_gold.csv`, `gold/q2_gold.csv`)은 아직 없습니다. 그전까지 Q1은 검수 전 초안 `gold/q1_gold_draft.csv`로 채점되고, Q2 품질 지표는 나오지 않습니다(비용·일치율·답 표는 나옴).
 - `gold/q1_gold_draft.csv`는 검수 전 초안입니다(`gold/README.md` 참고). 특히 위험 유형 라벨은 키워드 규칙으로 1차 분류한 뒤 손으로 고친 것이라 B2(키워드 규칙)에 유리하게 편향돼 있을 수 있습니다.
 - `baselines/b3_lotus.py`는 LOTUS를 설치한 환경에서 아직 실행해 보지 않았습니다. 파일 머리말의 확인 사항을 먼저 보세요.
 - 데이터 로딩 시 `Recall Number`가 비었거나 중복된 27행을 제외해 10,114행을 씁니다.

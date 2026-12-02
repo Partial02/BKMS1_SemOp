@@ -1,0 +1,21 @@
+# Runs on every push / pull request: offline tests (mock LLM) and validation of committed gold files
+# (gold/q1_gold.csv, gold/q2_gold.csv, gold/annotators/q*_*.csv). No API key is used.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-gold:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Offline tests
+        run: python -m pytest -q tests
+      - name: Validate gold files
+        run: python -m scripts.gold_tools check

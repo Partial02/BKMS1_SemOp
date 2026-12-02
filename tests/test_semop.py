@@ -222,3 +222,56 @@ def test_run_experiment_evaluate_writes_report(tmp_path):
     # Q2+O1 runs two SemExtract operators with the same tag; both count toward parse statistics
     q2o1 = next(m for m in metrics.values() if m["plan"] == "Q2+O1")
     assert sum(o["calls"] for k, o in q2o1["cost"]["per_operator"].items() if k.endswith("q2_extract")) == 8 + 20
+
+
+# ----------------------------------------------------------------- gold files
+def test_gold_loader_normalises_and_validates(tmp_path):
+    from semop.eval.gold import annotator_agreement, load_gold
+
+    data = pd.DataFrame({"Recall Number": ["a", "b", "c", "d", "e"], "year": [2026, 2026, 2026, 2026, 2020]})
+    p = tmp_path / "g.csv"
+    pd.DataFrame({
+        "Recall Number": [" a", "b", "c", "d"],
+        "is_child": ["TRUE", "no", "", "1"],              # spreadsheet-style booleans; blank = not labelled
+        "hazard_type": ["Choking (small parts) ", "", "", "burn/fire"],
+        "harm_reported": ["YES", "", "", ""],
+        "note": ["x", "", "", ""],
+    }).to_csv(p, index=False, encoding="utf-8-sig")
+    gold, chk = load_gold(p, "q1", data=data)
+    assert chk.ok and chk.n_labelled == 3 and chk.n_target == 4
+    assert gold.set_index("Recall Number")["is_child"].to_dict() == {"a": True, "b": False, "d": True}
+    assert gold.loc[0, "hazard_type"] == "choking (small parts)" and gold.loc[0, "harm_reported"] == "yes"
+    assert any("blank is_child" in w for w in chk.warnings) and any("harm_reported" in w for w in chk.warnings)
+
+    bad = tmp_path / "bad.csv"
+    pd.DataFrame({"Recall Number": ["a", "a", "e", "zz"], "is_child": ["maybe", "true", "true", "true"],
+                  "hazard_type": ["choking", "", "", ""], "harm_reported": ["", "", "", ""]}).to_csv(bad, index=False)
+    _, chk = load_gold(bad, "q1", data=data)
+    text = " ".join(chk.errors)
+    assert not chk.ok
+    for part in ("duplicated", "true/false", "allowed labels", "not in the data", "not from 2026"):
+        assert part in text, part
+
+    other = gold.assign(is_child=[True, True, True])
+    agr = annotator_agreement(gold, other, "q1")
+    assert agr["is_child"]["n"] == 3 and agr["is_child"]["disagree_ids"] == ["b"]
+
+
+@pytest.mark.skipif(not DATA.exists(), reason="data file missing")
+def test_partial_gold_scores_labelled_rows_only(tmp_path):
+    from scripts.evaluate import main as evaluate_main
+    from scripts.run_experiment import main as run_main
+    from semop.data import load_recalls
+
+    run_main(["--plans", "Q1+O1+O2", "--sample", "12", "0", "0", "--dry-run", "--no-progress",
+              "--out", str(tmp_path / "runs")])
+    df = load_recalls(str(DATA))
+    ids = df[df["year"] == 2026]["Recall Number"].tolist()
+    gold = pd.DataFrame({"Recall Number": ids, "is_child": "FALSE", "hazard_type": "", "harm_reported": ""})
+    gold.loc[gold.index[len(gold) // 2:], "is_child"] = ""      # half not labelled yet
+    gold.to_csv(tmp_path / "q1_gold.csv", index=False)
+    res = evaluate_main(["--runs", str(tmp_path / "runs" / "dry_run"), "--gold-q1", str(tmp_path / "q1_gold.csv"),
+                         "--gold-q2", "none", "--out", str(tmp_path / "rep")])
+    q = next(iter(res.values()))["quality"]
+    run_ids = set(pd.read_csv(next((tmp_path / "runs" / "dry_run").glob("*/outputs/*child_filter.csv")))["Recall Number"])
+    assert q["evaluated_2026_recalls"] == len(run_ids & set(ids[: len(ids) // 2]))

@@ -1,6 +1,10 @@
 """Compute quality, cost and plan-agreement metrics for finished runs, and tabulate the answers.
 
-python -m scripts.evaluate --runs runs --gold-q1 gold/q1_gold.csv --gold-q2 gold/q2_gold.csv --n-all 10114
+python -m scripts.evaluate --runs runs --n-all 10114
+
+Gold files default to gold/q1_gold.csv (else the Q1 draft) and gold/q2_gold.csv when they exist;
+pass a path to use another file, or "none" to skip. They are validated and normalised on load
+(semop.eval.gold); a partly labelled file is scored on the labelled recalls only.
 
 --runs takes run directories, glob patterns (expanded here, so they also work in PowerShell)
 or parent directories such as ``runs`` (every direct sub-directory with a meta.json is used).
@@ -33,6 +37,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from semop.eval import metrics as M  # noqa: E402
+from semop.eval.gold import load_gold, resolve_gold  # noqa: E402
 
 ID = M.ID
 
@@ -148,8 +153,9 @@ def _answer_markdown(table: pd.DataFrame, cell) -> list[str]:
 def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", nargs="+", required=True, help="run dirs, globs, or parent dirs (e.g. runs)")
-    ap.add_argument("--gold-q1", default=None)
-    ap.add_argument("--gold-q2", default=None)
+    ap.add_argument("--gold-q1", default="auto", help="path, 'auto' (default) or 'none'")
+    ap.add_argument("--gold-q2", default="auto", help="path, 'auto' (default) or 'none'")
+    ap.add_argument("--data", default="data/recalls_recall_listing.csv", help="to check gold ids (optional)")
     ap.add_argument("--n-all", type=int, default=None, help="rows in the full data, for Q2 extrapolation")
     ap.add_argument("--out", default="reports")
     args = ap.parse_args(argv)
@@ -159,8 +165,25 @@ def main(argv: list[str] | None = None) -> dict:
         ap.error(f"no run directory with a meta.json found in {args.runs}")
     runs = [M.load_run(r) for r in run_dirs]
     print(f"Evaluating {len(runs)} run(s): " + ", ".join(r["meta"]["run_id"] for r in runs))
-    gold_q1 = pd.read_csv(args.gold_q1) if args.gold_q1 else None
-    gold_q2 = pd.read_csv(args.gold_q2) if args.gold_q2 else None
+    args.gold_q1, args.gold_q2 = resolve_gold("q1", args.gold_q1), resolve_gold("q2", args.gold_q2)
+    data = None
+    if Path(args.data).exists():
+        from semop.data import load_recalls
+
+        data = load_recalls(args.data)
+    golds, args.gold_notes = {}, {}
+    for q, path in (("q1", args.gold_q1), ("q2", args.gold_q2)):
+        if not path:
+            golds[q] = None
+            continue
+        g, chk = load_gold(path, q, data=data)
+        print(chk.summary())
+        if not chk.ok:
+            ap.error(f"{path} has errors; fix them (python -m scripts.gold_tools check {q} {path}) or pass --gold-{q} none")
+        golds[q] = g
+        cov = f" of {chk.n_target} 2026 recalls" if chk.n_target else ""
+        args.gold_notes[q] = f"`{path}` ({chk.n_labelled} labelled{cov})"
+    gold_q1, gold_q2 = golds["q1"], golds["q2"]
 
     def base_for(run: dict, q: str) -> dict | None:
         """Unoptimised run of the same query on the same data (same sample, or both full)."""
@@ -261,7 +284,7 @@ def _write_csvs(out: Path, runs: list[dict], results: dict, q1_table: pd.DataFra
 def _report(results: dict, labels: dict[str, str], q1_table: pd.DataFrame, q2_table: pd.DataFrame,
             args) -> list[str]:
     lines = ["# Experiment report", "",
-             f"Gold: Q1 = `{args.gold_q1 or '-'}`, Q2 = `{args.gold_q2 or '-'}`", "", "## Cost", "",
+             f"Gold: Q1 = {args.gold_notes.get('q1', '-')}, Q2 = {args.gold_notes.get('q2', '-')}", "", "## Cost", "",
              "| plan | run | status | sample | LLM calls | input tok | output tok | cost (USD) | runtime (s) | parse fail |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results.values():
