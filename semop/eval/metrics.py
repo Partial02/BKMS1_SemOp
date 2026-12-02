@@ -63,7 +63,10 @@ def load_run(run_dir: str | Path) -> dict:
         for suffix in (".csv", ".csv.gz"):
             p = d / "outputs" / f"{op_id}_{tag}{suffix}"
             if p.exists():
-                outputs[tag] = pd.read_csv(p)
+                df = pd.read_csv(p)
+                # The same tag can appear on several operators (e.g. Q2+O1 extracts each join side
+                # separately); their row-level outputs cover disjoint rows, so stack them.
+                outputs[tag] = pd.concat([outputs[tag], df], ignore_index=True) if tag in outputs else df
     final = pd.read_csv(d / "final.csv") if (d / "final.csv").exists() else None
     return {"dir": d, "meta": meta, "ops": ops, "outputs": outputs, "final": final}
 
@@ -74,10 +77,14 @@ def cost_summary(run: dict) -> dict:
     failed = sum(int((~df["parse_ok"].astype(bool)).sum()) for df in run["outputs"].values() if "parse_ok" in df.columns)
     per_op = {}
     if not ops.empty:
-        for _, r in ops[ops["llm_calls"] > 0].iterrows():
-            per_op[f"{r['op_id']}:{r['tag']}"] = {"calls": int(r["llm_calls"]), "rows_in": int(r["rows_in"]),
-                                                  "rows_out": int(r["rows_out"]), "cost_usd": float(r["cost_usd"]),
-                                                  "runtime_s": float(r["runtime_s"])}
+        for _, r in ops[ops["llm_calls"].fillna(0) > 0].iterrows():
+            pfr = r.get("parse_failure_rate")
+            per_op[f"{r['op_id']}:{r['tag']}"] = {
+                "calls": int(r["llm_calls"]), "failed_calls": int(r.get("failed_calls", 0) or 0),
+                "rows_in": int(r["rows_in"]), "rows_out": int(r["rows_out"]),
+                "input_tokens": int(r.get("input_tokens", 0) or 0), "output_tokens": int(r.get("output_tokens", 0) or 0),
+                "cost_usd": float(r["cost_usd"]), "runtime_s": float(r["runtime_s"]),
+                "parse_failure_rate": None if pfr is None or pfr != pfr else float(pfr)}
     return {"llm_calls": m.get("llm_calls"), "input_tokens": m.get("input_tokens"),
             "output_tokens": m.get("output_tokens"), "cost_usd": m.get("cost_usd"), "runtime_s": m.get("runtime_s"),
             "parse_failure_rate": failed / parsed if parsed else None, "per_operator": per_op}
@@ -94,6 +101,10 @@ def q1_metrics(run: dict, gold: pd.DataFrame) -> dict:
     gold = gold.set_index(ID)
     out = {}
     filt = run["outputs"]["child_filter"].set_index(ID)["decision"].astype(bool)
+    # Every plan's SemFilter sees all 2026 rows of its input, so the rows it judged tell which gold
+    # rows the run covered. On a sampled run this keeps the score to the sampled 2026 recalls.
+    gold = gold[gold.index.isin(filt.index)]
+    out["evaluated_2026_recalls"] = int(len(gold))
     pred_child = filt.reindex(gold.index).fillna(False).astype(bool)
     out["child_filter"] = binary_prf(gold["is_child"].astype(bool), pred_child)
 
@@ -101,6 +112,8 @@ def q1_metrics(run: dict, gold: pd.DataFrame) -> dict:
     both = gold.index[gold["is_child"].astype(bool) & pred_child]
     both = both.intersection(ext.index)
     out["hazard_type"] = macro_f1(gold.loc[both, "hazard_type"], ext.loc[both, "hazard_type"])
+    out["harm_reported"] = binary_prf(gold.loc[both, "harm_reported"].astype(str).str.lower().eq("yes"),
+                                      ext.loc[both, "harm_reported"].astype(str).str.lower().eq("yes"))
 
     pred_final = run["final"]
     gold_final = q1_gold_answer(gold.reset_index())

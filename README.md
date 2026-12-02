@@ -19,7 +19,7 @@ semop/
 pipelines/recalls.py  Q1·Q2 지시문, 라벨, 6개 실행 계획
 scripts/
   run_experiment.py   계획 실행(실제 API 또는 --dry-run)
-  evaluate.py         지표 계산 → reports/metrics.json, report.md
+  evaluate.py         지표 계산과 답 정리 → reports/<…>/report.md, summary.csv, operators.csv, q1/q2_answers.csv
   build_gold.py       정답 초안 생성(다른 모델로 2차 라벨링, 검수 대상 추출)
 baselines/
   b2_postgres.sql, run_b2.py   B2: 비LLM SQL
@@ -31,10 +31,13 @@ tests/                  모의 LLM으로 돌리는 테스트
 ## 설치
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate         # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-export ANTHROPIC_API_KEY=...      # 또는 OPENAI_API_KEY
 python -m pytest -q tests         # API 호출 없음
 ```
+
+API 키 설정은 아래 [실제 API로 실행하기](#실제-api로-실행하기)를 보세요.
 
 ## 실행 계획
 
@@ -51,24 +54,14 @@ python -m pytest -q tests         # API 호출 없음
 실행할 때마다 재작성 전후 계획이 `meta.json`에 함께 저장됩니다.
 
 ```bash
-# 비용 추정 (API 호출 없음, Haiku 5.5 가격으로 환산)
+# 계획 트리 출력 + 비용 추정 (API 호출 없음, Haiku 5.5 가격으로 환산, 결과는 runs/dry_run/)
 python -m scripts.run_experiment --plans all --dry-run
 
-# Q1 네 가지
-python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
-
-# Q2 베이스라인과 Q2+O1을 같은 층화 표본에서 (동일성 확인)
-python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
-
-# Q2+O1 전체 (약 154만 쌍): 프롬프트 로그를 빼서 용량을 줄임
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
-
-# B2 (PostgreSQL 15+)
+# B2 (PostgreSQL 15+, psql이 PATH에 있어야 함)
 python -m baselines.run_b2 --dsn postgresql://postgres@localhost/postgres --theta 0.3
-
-# 평가
-python -m scripts.evaluate --runs runs/* --gold-q1 gold/q1_gold.csv --gold-q2 gold/q2_gold.csv --n-all 10114
 ```
+
+출력되는 계획 트리는 아래(`Source`)에서 위로 읽으면 실행 순서입니다. 실제 API 실행은 아래 절을 보세요.
 
 모델은 기본 `claude-haiku-5-5`, effort `low`입니다(`--provider openai --model gpt-6-luna`로 교체 가능).
 Claude Haiku 5.5는 temperature를 받지 않으므로 보내지 않습니다. 캐시는 구현하지 않았고, 배치 API는 latency 측정과 섞이지 않도록 쓰지 않습니다.
@@ -85,6 +78,109 @@ Claude Haiku 5.5는 temperature를 받지 않으므로 보내지 않습니다. �
 | Q2+O1 (전체) | 1,540,653 | 212M | $22.80 |
 
 필터 통과율은 모의 응답의 키워드 규칙에서 나온 값이라 실제와 다를 수 있습니다. 실제 출력 토큰(추론 포함)은 첫 실행에서 꼭 확인하세요.
+
+## 실제 API로 실행하기
+
+### 1. API 키
+
+코드는 환경 변수만 읽습니다(`anthropic` / `openai` SDK 기본 동작). `.env` 파일은 자동으로 읽지 않습니다.
+
+```powershell
+# Windows PowerShell: 현재 창에서만 유효
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+# 영구 설정(새 터미널부터 적용): setx ANTHROPIC_API_KEY "sk-ant-..."
+```
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...     # macOS / Linux
+```
+
+OpenAI를 쓰려면 `OPENAI_API_KEY`를 설정하고 `--provider openai`(기본 모델 `gpt-6-luna`)를 붙입니다. 키는 커밋하지 마세요.
+
+### 2. 순서
+
+`--dry-run`만 빼면 실제 API를 호출합니다. 비용이 작은 것부터 단계적으로 돌리세요.
+
+```bash
+# (1) 시험 실행: 2026 리콜 20건만, $0.05에서 중단. 평가에 섞이지 않게 runs_smoke/에 저장
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke
+python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke   # 5 x 50 = 250쌍
+#     → 해당 run의 operators.csv에서 파싱 실패율과 호출당 출력 토큰을 확인하고,
+#       dry run 추정치와 크게 다르면 아래 예산을 조정
+
+# (2) Q1 네 계획 (전체 데이터)
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
+
+# (3) Q2 베이스라인과 Q2+O1을 같은 층화 표본에서 (판정 일치율 비교용)
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
+
+# (4) Q2+O1 전체 (약 154만 쌍): 프롬프트 로그를 빼서 용량을 줄임
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
+```
+
+최적화 전 Q2는 표본 없이 실행하면 약 1억 쌍이라 기본적으로 건너뜁니다(`--force-full-q2`로 강제).
+전체 비용은 (3)의 결과로 `scripts.evaluate --n-all 10114`가 외삽합니다.
+
+### 3. 주요 옵션
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--provider` / `--model` | `anthropic` / `claude-haiku-5-5` | `openai`면 `gpt-6-luna` |
+| `--effort` | `low` | Anthropic `output_config.effort`, OpenAI `reasoning_effort` |
+| `--budget` | 없음 | 누적 비용(USD, 표준가)이 넘으면 그 계획을 중단. `meta.json`의 `status`에 `budget_exceeded`로 기록 |
+| `--concurrency` | 16 | 동시 요청 수. latency 비교를 위해 계획 간에 같은 값을 쓰고, 429(rate limit)가 잦으면 낮춤 |
+| `--max-retries` | 3 | 실패 시 재시도. 모든 시도가 로그에 남음 |
+| `--sample N2026 N2016_2025 NOTHER` | 전체 | 연도 층화 표본. `--seed`(기본 0)로 고정 |
+| `--no-log-prompts` | 꺼짐 | `calls.jsonl.gz`에 프롬프트를 저장하지 않음 |
+| `--out` | `runs` | 결과 폴더 |
+
+### 4. 결과 확인
+
+실행하면 콘솔에 실행 계획, 호출 수·토큰·비용·시간, 최종 표가 나옵니다.
+파일은 `runs/<날짜-시각>_<계획>/`에 저장됩니다(예: `runs/20261202-132844_Q1_O1_O2/final.csv`). 구성은 아래 [로그와 출력](#로그와-출력)을 보세요.
+
+### 5. 지표 계산과 통계 정리
+
+**방법 A: 실행 직후 자동.** `run_experiment`에 `--evaluate`를 붙이면 방금 만든 run들을 바로 평가해 `reports/<날짜-시각>/`에 리포트를 씁니다.
+
+```bash
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 --evaluate
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 --evaluate
+```
+
+- 정답 파일은 지정하지 않으면 `gold/q1_gold.csv`, 없으면 `gold/q1_gold_draft.csv`(초안이라고 경고 출력), Q2는 `gold/q2_gold.csv`가 있을 때만 씁니다. `--gold-q1`, `--gold-q2`, `--report-out`으로 바꿀 수 있습니다.
+- 최적화 효과와 계획 간 일치율은 **같은 명령에서 최적화 전 계획(Q1 또는 Q2)도 함께 돌렸을 때만** 계산됩니다.
+
+**방법 B: 여러 번에 나눠 돌린 run을 한꺼번에.** 실험이 다 끝난 뒤 최종 표를 만들 때 씁니다(B2·B3 run도 같은 폴더에 있으면 함께 평가).
+
+```bash
+python -m scripts.evaluate --runs runs --gold-q1 gold/q1_gold.csv --gold-q2 gold/q2_gold.csv --n-all 10114 --out reports/final
+```
+
+- `--runs`에는 run 폴더, 상위 폴더(`runs`: 바로 아래 run 폴더 전부), 글롭(`runs/2026*_Q1*`)을 줄 수 있습니다. 글롭은 스크립트가 직접 펼치므로 PowerShell에서도 그대로 됩니다.
+- `runs/dry_run/`은 `runs`의 바로 아래 run 폴더가 아니라서 포함되지 않습니다. 시험 실행은 `runs_smoke/`에 따로 두었으므로 섞이지 않습니다.
+- 표본 run은 그 표본의 2026 리콜만 정답과 비교합니다(평가 대상 건수가 표에 나옴).
+
+**출력** (`reports/<…>/`):
+
+| 파일 | 내용 |
+|---|---|
+| `report.md` | 아래 표 전부 (콘솔에도 출력) |
+| `summary.csv` | run당 한 줄: 비용·시간·파싱 실패율, 품질 지표(P/R/F1 등), 일치율, 최적화 전 대비 비율 |
+| `operators.csv` | 모든 run의 연산자별 행: 입출력 행 수, LLM 호출·실패 호출, 토큰, 비용, 시간, 파싱 실패율 |
+| `q1_answers.csv` | Q1 최종 답: 위험 유형 × run별 (건수, 피해 보고 비율), 정답 열 포함 |
+| `q2_answers.csv` | Q2 최종 답: 위험 유형 × run별 (반복, 신규 건수), 정답 열 포함 |
+| `metrics.json` | 위 내용 전부 + 불일치 건의 `Recall Number`(최대 50개), 위험 유형별 F1 |
+
+`report.md`에 포함되는 표:
+1. **Cost**: run별 LLM 호출 수, 입출력 토큰, 금액, 실행 시간, 파싱 실패율
+2. **Optimisation effect**: 최적화 전 계획 대비 호출 수·금액·시간 (예: `920 -> 78 (-91.5%)`)
+3. **Cost per LLM operator**: 연산자별 행 수 변화와 호출 수 (O1·O2가 어느 연산자에서 호출을 줄였는지)
+4. **Q1 quality**: 어린이 제품 판정 F1(P/R), 위험 유형 Macro-F1(정확도), 피해 보고 F1, 건수 MAE, 피해 보고 비율 예측/정답(오차 %p)
+5. **Q2 quality**: 반복 여부 F1(P/R), 반복 비율 예측/정답(오차 %p), 최다 반복 위험 예측/정답
+6. **Agreement**: 최적화 전 계획과의 판정 일치율과 불일치 건수
+7. **Q1 answer / Q2 answer**: 질의의 최종 답을 run별로 나란히, 마지막 열은 정답, 마지막 행은 합계
+8. 표본으로 돌린 최적화 전 Q2의 전체 데이터 비용 외삽치
 
 ## 연산자
 
@@ -123,12 +219,13 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 | 구분 | 지표 |
 |---|---|
-| Q1 | 어린이 제품 판정 F1(P/R), 위험 유형 Macro-F1(두 쪽 모두 어린이 제품으로 본 행), 유형별 건수 MAE, 전체 피해 보고 비율 오차(%p) |
+| Q1 | 어린이 제품 판정 F1(P/R), 위험 유형 Macro-F1(두 쪽 모두 어린이 제품으로 본 행), 피해 보고 F1(같은 행), 유형별 건수 MAE, 전체 피해 보고 비율 오차(%p) |
 | Q2 | 2026 리콜별 반복 여부 F1(P/R), 반복 비율 오차(%p), 최다 반복 위험 일치 |
-| 비용 | LLM 호출 수, 입출력 토큰, 금액, 실행 시간, 파싱 실패율, 연산자별 분해 |
+| 비용 | LLM 호출 수, 입출력 토큰, 금액, 실행 시간, 파싱 실패율, 연산자별 분해, 최적화 전 대비 비율 |
 | 계획 간 | 같은 데이터에서 돌린 최적화 전 계획과의 판정 일치율과 불일치 건수 |
 
 표본으로 돌린 Q2 베이스라인은 `--n-all`을 주면 호출당 비용으로 전체 비용을 외삽합니다.
+실행·출력 방법은 [지표 계산과 통계 정리](#5-지표-계산과-통계-정리)를 보세요.
 
 ## 주의
 

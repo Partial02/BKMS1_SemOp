@@ -13,6 +13,9 @@ python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --provider
 
 # Full Q2+O1 (about 1.5M join pairs): drop prompts from the call log to keep it small
 python -m scripts.run_experiment --plans Q2+O1 --provider anthropic --no-log-prompts --budget 40
+
+# Add --evaluate to score the new runs right away (scripts.evaluate; report in reports/<timestamp>/)
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 --evaluate
 """
 
 from __future__ import annotations
@@ -51,6 +54,12 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--no-progress", action="store_true")
     ap.add_argument("--force-full-q2", action="store_true",
                     help="allow the unoptimised Q2 plan on the full data (about 1e8 join pairs)")
+    ap.add_argument("--evaluate", action="store_true",
+                    help="after the runs, compute metrics on them (scripts.evaluate) and write a report")
+    ap.add_argument("--gold-q1", default=None,
+                    help="for --evaluate; default gold/q1_gold.csv, else gold/q1_gold_draft.csv")
+    ap.add_argument("--gold-q2", default=None, help="for --evaluate; default gold/q2_gold.csv if it exists")
+    ap.add_argument("--report-out", default=None, help="for --evaluate; default reports/<timestamp>")
     args = ap.parse_args(argv)
 
     plans = list(PLAN_RULES) if args.plans == ["all"] else args.plans
@@ -61,6 +70,7 @@ def main(argv: list[str] | None = None) -> list[dict]:
                     budget_usd=None if args.dry_run else args.budget)
 
     df = load_recalls(args.data)
+    n_full = len(df)
     sample_desc = None
     if args.sample:
         df = stratified_sample(df, *args.sample, seed=args.seed)
@@ -93,7 +103,31 @@ def main(argv: list[str] | None = None) -> list[dict]:
               f"out={summary['output_tokens']}  cost=${summary['cost_usd']:.4f}  time={summary['runtime_s']}s")
         if final is not None:
             print(final.to_string(index=False))
+    if args.evaluate and summaries:
+        evaluate_runs([str(out_dir / s["run_id"]) for s in summaries], args, n_full)
     return summaries
+
+
+def evaluate_runs(run_dirs: list[str], args, n_all: int) -> None:
+    from datetime import datetime
+
+    from scripts.evaluate import main as evaluate_main
+
+    root = Path(__file__).resolve().parents[1] / "gold"
+    gold_q1 = args.gold_q1
+    if gold_q1 is None:
+        gold_q1 = next((str(p) for p in (root / "q1_gold.csv", root / "q1_gold_draft.csv") if p.exists()), None)
+        if gold_q1 and gold_q1.endswith("draft.csv"):
+            print("\nNote: gold/q1_gold.csv not found; scoring Q1 against the unreviewed draft.")
+    gold_q2 = args.gold_q2 or (str(root / "q2_gold.csv") if (root / "q2_gold.csv").exists() else None)
+    report = args.report_out or str(Path("reports") / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    argv = ["--runs", *run_dirs, "--n-all", str(n_all), "--out", report]
+    if gold_q1:
+        argv += ["--gold-q1", gold_q1]
+    if gold_q2:
+        argv += ["--gold-q2", gold_q2]
+    print("\n=== evaluate ===")
+    evaluate_main(argv)
 
 
 if __name__ == "__main__":

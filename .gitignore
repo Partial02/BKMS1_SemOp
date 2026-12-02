@@ -4,3 +4,5 @@ __pycache__/
 runs/
 reports/
 .env
+runs_smoke/
+.venv/

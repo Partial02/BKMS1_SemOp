@@ -196,3 +196,29 @@ def test_budget_stops_run(toy):
     logger = RunLogger(None, "budget", budget_usd=1e-5)
     with pytest.raises(BudgetExceeded):
         semop.sem_filter(big, "{Name of product} is a children's product", rec=logger.op("SemFilter", "x"))
+
+
+# ----------------------------------------------------------------- evaluation
+@pytest.mark.skipif(not DATA.exists(), reason="data file missing")
+def test_run_experiment_evaluate_writes_report(tmp_path):
+    from scripts.run_experiment import main as run_main
+
+    plans = ["Q1", "Q1+O1+O2", "Q2", "Q2+O1"]
+    run_main(["--plans", *plans, "--sample", "8", "20", "5", "--dry-run", "--no-progress",
+              "--out", str(tmp_path / "runs"), "--evaluate", "--report-out", str(tmp_path / "rep")])
+    rep = tmp_path / "rep"
+    for name in ("report.md", "metrics.json", "summary.csv", "operators.csv", "q1_answers.csv", "q2_answers.csv"):
+        assert (rep / name).exists(), name
+    summary = pd.read_csv(rep / "summary.csv").set_index("plan")
+    assert set(summary.index) == set(plans)
+    # optimised plans: same judgements as the unoptimised plan, fewer calls
+    assert summary.loc["Q1+O1+O2", "agreement_child_filter"] == 1.0
+    assert summary.loc["Q2+O1", "agreement_repeated"] == 1.0
+    assert summary.loc["Q1+O1+O2", "llm_calls_vs_base"] < 1
+    # Q1 scored only on the sampled 2026 recalls, not on all gold rows
+    metrics = json.loads((rep / "metrics.json").read_text(encoding="utf-8"))
+    q1 = next(m for m in metrics.values() if m["plan"] == "Q1")
+    assert q1["quality"]["evaluated_2026_recalls"] == 8
+    # Q2+O1 runs two SemExtract operators with the same tag; both count toward parse statistics
+    q2o1 = next(m for m in metrics.values() if m["plan"] == "Q2+O1")
+    assert sum(o["calls"] for k, o in q2o1["cost"]["per_operator"].items() if k.endswith("q2_extract")) == 8 + 20
