@@ -1,0 +1,7 @@
+pandas>=2.2
+anthropic>=0.40
+openai>=1.50
+tqdm>=4.66
+scikit-learn>=1.4   # scripts/build_gold.py (TF-IDF candidate pool)
+pytest>=8
+# B3 only: lotus-ai sentence-transformers faiss-cpu

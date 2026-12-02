@@ -1,0 +1,100 @@
+"""Run one or more experiment plans and write a run directory per plan.
+
+Examples
+--------
+# Cost estimate without any API call (mock answers, priced as Haiku 5.5)
+python -m scripts.run_experiment --plans all --dry-run
+
+# Real run of the four Q1 plans
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --provider anthropic --budget 5
+
+# Q2 unoptimised vs optimised on the same small stratified sample (identity check)
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --provider anthropic --budget 10
+
+# Full Q2+O1 (about 1.5M join pairs): drop prompts from the call log to keep it small
+python -m scripts.run_experiment --plans Q2+O1 --provider anthropic --no-log-prompts --budget 40
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import semop  # noqa: E402
+from pipelines.recalls import PLAN_RULES, build_plan  # noqa: E402
+from semop.data import load_recalls, stratified_sample  # noqa: E402
+from semop.llm import MockLLM, make_client  # noqa: E402
+from semop.mock import keyword_responder  # noqa: E402
+from semop.runlog import BudgetExceeded, RunLogger  # noqa: E402
+
+
+def main(argv: list[str] | None = None) -> list[dict]:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--plans", nargs="+", default=["all"], help=f"{list(PLAN_RULES)} or 'all'")
+    ap.add_argument("--data", default="data/recalls_recall_listing.csv")
+    ap.add_argument("--out", default="runs")
+    ap.add_argument("--provider", choices=["anthropic", "openai"], default="anthropic")
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--effort", default="low")
+    ap.add_argument("--concurrency", type=int, default=16)
+    ap.add_argument("--max-retries", type=int, default=3)
+    ap.add_argument("--budget", type=float, default=None, help="USD; stop a run when reached")
+    ap.add_argument("--sample", nargs=3, type=int, metavar=("N2026", "N2016_2025", "NOTHER"),
+                    help="year-stratified sample instead of the full data")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--dry-run", action="store_true", help="mock LLM; estimates calls, tokens and cost")
+    ap.add_argument("--price-model", default="claude-haiku-5-5", help="price used for --dry-run")
+    ap.add_argument("--no-log-prompts", action="store_true")
+    ap.add_argument("--no-progress", action="store_true")
+    ap.add_argument("--force-full-q2", action="store_true",
+                    help="allow the unoptimised Q2 plan on the full data (about 1e8 join pairs)")
+    args = ap.parse_args(argv)
+
+    plans = list(PLAN_RULES) if args.plans == ["all"] else args.plans
+    lm = (MockLLM(keyword_responder, price_model=args.price_model) if args.dry_run
+          else make_client(args.provider, args.model, args.effort))
+    semop.configure(lm=lm, concurrency=args.concurrency, max_retries=args.max_retries,
+                    log_prompts=not args.no_log_prompts, progress_bar=not args.no_progress,
+                    budget_usd=None if args.dry_run else args.budget)
+
+    df = load_recalls(args.data)
+    sample_desc = None
+    if args.sample:
+        df = stratified_sample(df, *args.sample, seed=args.seed)
+        sample_desc = {"n_2026": args.sample[0], "n_2016_2025": args.sample[1], "n_other": args.sample[2],
+                       "seed": args.seed, "rows": len(df)}
+
+    out_dir = Path(args.out) / ("dry_run" if args.dry_run else "")
+    summaries = []
+    for name in plans:
+        if name == "Q2" and not args.sample and not args.force_full_q2:
+            print(f"\n=== Q2 skipped: unsampled it would judge {len(df) ** 2:,} join pairs. Run it with --sample "
+                  "and extrapolate (scripts.evaluate --n-all), or pass --force-full-q2.")
+            continue
+        written, plan = build_plan(name, df)
+        logger = RunLogger(out_dir, plan_name=name, log_prompts=not args.no_log_prompts,
+                           budget_usd=None if args.dry_run else args.budget)
+        meta = {"model": lm.describe(), "dry_run": args.dry_run, "data": args.data, "sample": sample_desc,
+                "input_rows": len(df), "concurrency": args.concurrency, "rules": list(PLAN_RULES[name]),
+                "plan_written": written.explain(), "plan_executed": plan.explain()}
+        print(f"\n=== {name} ===\n{plan.explain()}")
+        status, final = "ok", None
+        try:
+            final = plan.execute(logger)
+        except BudgetExceeded as e:
+            status = f"budget_exceeded: {e}"
+            print(status)
+        summary = logger.finish(final, meta, status)
+        summaries.append(summary)
+        print(f"-> {logger.dir}  calls={summary['llm_calls']}  in={summary['input_tokens']}  "
+              f"out={summary['output_tokens']}  cost=${summary['cost_usd']:.4f}  time={summary['runtime_s']}s")
+        if final is not None:
+            print(final.to_string(index=False))
+    return summaries
+
+
+if __name__ == "__main__":
+    main()
