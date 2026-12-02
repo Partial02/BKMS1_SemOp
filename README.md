@@ -3,6 +3,25 @@
 CPSC 리콜 데이터(`data/recalls_recall_listing.csv`)에 대해 Q1·Q2를 실행하는 작은 semantic operator 엔진입니다.
 연산자 API와 설계는 [LOTUS](https://github.com/lotus-data/lotus)를 참고했지만 LOTUS를 import하거나 코드를 복사하지 않았습니다(LOTUS는 B3 베이스라인에서만 사용).
 
+## 전체 절차
+
+설치부터 최종 리포트까지의 순서입니다. 명령의 세부 옵션은 각 단계의 링크를 보세요.
+
+| 단계 | 누가 / 어디서 | 할 일 | 명령 | 결과 |
+|---|---|---|---|---|
+| 1. 설치 | 실험 PC | 가상환경, 패키지, 오프라인 테스트 | `pip install -r requirements.txt` → `python -m pytest -q tests` | 테스트 통과 ([설치](#설치)) |
+| 2. 비용 추정 | 실험 PC | 모의 LLM으로 계획 확인과 비용 추정 (API 호출 없음) | `python -m scripts.run_experiment --plans all --dry-run` | `runs/dry_run/` ([실행 계획](#실행-계획)) |
+| 3. API 키 | 실험 PC | `ANTHROPIC_API_KEY` 환경 변수 설정 | PowerShell: `$env:ANTHROPIC_API_KEY = "..."` | ([API 키](#1-api-키)) |
+| 4. 시험 실행 | 실험 PC | 작은 표본으로 실제 API 확인, 토큰·파싱 실패율 점검 | `... --sample 20 0 0 --budget 0.05 --out runs_smoke` | `runs_smoke/` ([순서](#2-순서)) |
+| 5. 본 실험 | 실험 PC | Q1 네 계획, Q2 표본 비교, Q2+O1 전체 (+ B2, B3) | `python -m scripts.run_experiment --plans ... --budget ... --evaluate` | `runs/<run>/`, 임시 리포트 `reports/<시각>/` ([순서](#2-순서)) |
+| 6. 정답 라벨링 | 팀원 각자 | 라벨링 시트 생성 → 채우기 → 검사 → 일치도 → 확정본 | `python -m scripts.gold_tools sheet/check/agree ...` | `gold/annotators/`, `gold/q1_gold.csv`, `gold/q2_gold.csv` ([gold/README.md](gold/README.md)) |
+| 7. 정답 올리기 | 팀원 | 확정본 commit & push | `git push` | GitHub Actions가 테스트와 정답 형식 검사 |
+| 8. 최종 채점 | 실험 PC (`runs/`가 있는 곳) | `git pull` 후 저장된 run 전체를 정답으로 다시 채점 (API 재호출 없음) | `python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final` | `reports/final/report.md`, `summary.csv` 등 ([지표 계산](#5-지표-계산과-통계-정리)) |
+
+- 5단계의 `--evaluate`는 그 시점의 정답(확정본이 없으면 Q1 초안)으로 바로 채점합니다. 정답이 바뀌면 8단계만 다시 하면 됩니다.
+- 정답은 일부만 라벨링된 상태로 올려도 됩니다. 채점은 라벨이 있는 리콜만으로 하고, 리포트 머리에 라벨링 진행률이 나옵니다.
+- `runs/`와 `reports/`는 git에 올라가지 않습니다(용량). 보고서에 쓸 결과는 `reports/final/`의 표를 옮기거나 따로 공유하세요.
+
 ## 구성
 
 ```
