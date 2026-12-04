@@ -1,0 +1,101 @@
+Recall Number,repeated,hazard_type,matched_recall
+26-454,FALSE,battery ingestion,
+26-343,TRUE,burn/fire,21-197
+27-082,TRUE,burn/fire,25-467
+26-636,TRUE,entrapment/strangulation; drowning,26-154; 23-750
+26-781,TRUE,burn/fire,26-062; 16-737
+26-319,TRUE,magnet ingestion,24-265
+26-165,TRUE,entrapment/strangulation,26-077; 26-109
+26-215,FALSE,suffocation,
+26-723,FALSE,other,
+26-696,TRUE,fall/tip-over; crash,16-176; 20-179
+27-073,TRUE,crash,25-200; 24-104
+26-179,TRUE,burn/fire,19-098; 18-164
+26-784,FALSE,burn/fire,
+26-264,TRUE,entrapment/strangulation,25-029; 25-401
+26-227,TRUE,drowning,26-163; 26-162
+26-693,TRUE,crash,25-218; 21-204
+27-086,TRUE,fall/tip-over,22-131; 18-236
+26-671,TRUE,choking (small parts),26-086
+26-377,TRUE,other; burn/fire,16-085
+26-702,TRUE,other,21-059; 21-701
+26-185,TRUE,entrapment/strangulation; fall/tip-over,26-112; 26-113
+26-498,TRUE,other,20-005; 17-234
+26-482,TRUE,crash,25-019; 23-715
+26-497,TRUE,battery ingestion,24-352; 25-372
+26-428,TRUE,battery ingestion,25-421
+26-487,TRUE,fall/tip-over,16-771; 25-181
+26-541,TRUE,fall/tip-over; entrapment/strangulation,26-024; 26-049
+26-249,TRUE,battery ingestion,24-352
+26-283,TRUE,burn/fire,24-309; 25-389
+26-183,TRUE,burn/fire,17-716
+26-170,TRUE,burn/fire,19-756; 19-128
+27-009,TRUE,burn/fire,18-729
+26-379,TRUE,burn/fire,25-066
+26-423,FALSE,other,
+27-045,TRUE,burn/fire,24-135; 25-425
+26-786,TRUE,water bead ingestion,23-286; 17-133
+26-429,TRUE,hazardous substance,21-745; 22-738
+26-792,TRUE,burn/fire,25-011; 25-466
+27-074,TRUE,crash,21-204; 22-108
+26-780,TRUE,choking (small parts),22-156; 23-009
+26-741,TRUE,other,23-115
+26-738,TRUE,water bead ingestion,23-286; 17-133
+26-502,TRUE,fall/tip-over,25-316
+26-701,TRUE,burn/fire,26-048; 26-079
+26-278,TRUE,burn/fire,25-058; 24-302
+26-436,TRUE,magnet ingestion,26-012; 25-413
+26-788,TRUE,burn/fire,25-417; 25-337
+26-575,TRUE,burn/fire,20-058; 25-437
+26-399,TRUE,burn/fire,25-227; 26-135
+26-782,TRUE,choking (small parts),26-086
+26-169,TRUE,suffocation,25-383; 25-172
+26-761,TRUE,battery ingestion,24-328; 25-450
+26-289,TRUE,magnet ingestion,24-265
+26-177,TRUE,other,16-748; 21-034
+26-593,TRUE,hazardous substance,20-019; 26-157
+26-602,TRUE,burn/fire; other,17-229
+26-716,FALSE,other,
+26-632,TRUE,fall/tip-over; crash,24-199; 16-108
+26-251,TRUE,fall/tip-over; entrapment/strangulation,26-024; 26-049
+26-409,FALSE,other,
+26-425,TRUE,entrapment/strangulation,26-109; 26-037
+26-566,TRUE,burn/fire; other,19-148; 19-147
+26-446,TRUE,fall/tip-over; entrapment/strangulation,26-153; 26-004
+26-369,TRUE,battery ingestion,24-328; 25-450
+26-790,TRUE,hazardous substance; burn/fire,26-048; 26-079
+26-332,TRUE,fall/tip-over,26-141; 25-361
+26-685,TRUE,burn/fire,25-342; 25-395
+26-775,TRUE,choking (small parts),25-461; 25-422
+26-798,TRUE,burn/fire,19-102
+26-395,TRUE,fall/tip-over,17-015; 20-029
+26-763,TRUE,crash,22-762; 23-075
+26-552,TRUE,fall/tip-over; entrapment/strangulation,26-049; 26-153
+26-647,TRUE,burn/fire,22-703
+27-041,TRUE,other,17-029; 17-172
+26-783,TRUE,fall/tip-over,26-040
+26-777,FALSE,hazardous substance,
+27-088,TRUE,burn/fire,19-741; 24-123
+27-072,FALSE,burn/fire,
+26-550,TRUE,other,23-780; 24-735
+27-058,TRUE,hazardous substance,25-426; 26-158
+26-538,TRUE,choking (small parts),26-086
+26-295,FALSE,hazardous substance,
+26-578,FALSE,battery ingestion,
+26-172,TRUE,fall/tip-over; entrapment/strangulation,26-153; 26-049
+26-668,TRUE,entrapment/strangulation,26-037; 26-109
+26-263,TRUE,entrapment/strangulation; fall/tip-over; other,26-077; 26-109
+27-064,TRUE,crash,25-284
+26-638,TRUE,choking (small parts),26-086
+26-426,FALSE,other,
+27-068,TRUE,fall/tip-over; entrapment/strangulation,26-049; 26-153
+26-347,TRUE,fall/tip-over,19-180; 16-773
+27-026,TRUE,other,24-272; 18-722
+26-219,TRUE,choking (small parts),26-086
+27-018,TRUE,drowning,26-146; 25-220
+26-755,FALSE,burn/fire,
+26-658,TRUE,entrapment/strangulation; fall/tip-over,25-182
+26-603,TRUE,burn/fire; other,23-260; 17-181
+26-372,TRUE,burn/fire,25-187; 23-784
+26-375,TRUE,hazardous substance,26-158; 25-426
+26-485,FALSE,fall/tip-over,
