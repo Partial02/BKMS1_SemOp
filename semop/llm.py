@@ -36,15 +36,21 @@ class AnthropicClient(LLMClient):
     """Claude Messages API. ``effort`` is sent as ``output_config.effort``.
 
     Claude Haiku 5.5 does not accept temperature/top_p/top_k, so none are sent.
+    ``thinking``: ``None`` sends nothing (Haiku 5.5 then thinks adaptively, billed as output),
+    ``"off"`` sends ``{"type": "disabled"}`` (Haiku 5.5 accepts it at effort high or below),
+    ``"adaptive"`` sends ``{"type": "adaptive"}``.
     """
 
-    def __init__(self, model: str = "claude-haiku-5-5", effort: str | None = "low", api_key: str | None = None):
+    def __init__(self, model: str = "claude-haiku-5-5", effort: str | None = "low", api_key: str | None = None,
+                 thinking: str | None = None):
         import anthropic
 
+        # api_key=None lets the SDK resolve ANTHROPIC_API_KEY or an `ant auth login` profile.
         self.client = anthropic.Anthropic(api_key=api_key, max_retries=0)  # retries are handled by the executor
         self.model = model
         self.price_model = model
         self.effort = effort
+        self.thinking = thinking
 
     def complete(self, messages: list[dict], max_tokens: int) -> Completion:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -53,25 +59,34 @@ class AnthropicClient(LLMClient):
         if system:
             kwargs["system"] = system
         if self.effort:
-            kwargs["extra_body"] = {"output_config": {"effort": self.effort}}
+            kwargs["output_config"] = {"effort": self.effort}
+        if self.thinking == "off":
+            kwargs["thinking"] = {"type": "disabled"}
+        elif self.thinking == "adaptive":
+            kwargs["thinking"] = {"type": "adaptive"}
         r = self.client.messages.create(**kwargs)
         text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
         return Completion(text, r.usage.input_tokens, r.usage.output_tokens, r.stop_reason)
 
     def describe(self) -> dict:
-        return {**super().describe(), "effort": self.effort}
+        return {**super().describe(), "effort": self.effort, "thinking": self.thinking}
 
 
 class OpenAIClient(LLMClient):
-    """OpenAI Chat Completions API (e.g. ``gpt-6-luna``)."""
+    """OpenAI Chat Completions API (e.g. ``gpt-6-luna``).
 
-    def __init__(self, model: str = "gpt-6-luna", reasoning_effort: str | None = "low", api_key: str | None = None):
+    Also used for Gemini through Google's OpenAI-compatible endpoint (``base_url``).
+    """
+
+    def __init__(self, model: str = "gpt-6-luna", reasoning_effort: str | None = "low", api_key: str | None = None,
+                 base_url: str | None = None):
         import openai
 
-        self.client = openai.OpenAI(api_key=api_key, max_retries=0)
+        self.client = openai.OpenAI(api_key=api_key, base_url=base_url, max_retries=0)
         self.model = model
         self.price_model = model
         self.reasoning_effort = reasoning_effort
+        self.base_url = base_url
 
     def complete(self, messages: list[dict], max_tokens: int) -> Completion:
         kwargs: dict = {"model": self.model, "messages": messages, "max_completion_tokens": max_tokens}
@@ -83,7 +98,7 @@ class OpenAIClient(LLMClient):
                           choice.finish_reason)
 
     def describe(self) -> dict:
-        return {**super().describe(), "reasoning_effort": self.reasoning_effort}
+        return {**super().describe(), "reasoning_effort": self.reasoning_effort, "base_url": self.base_url}
 
 
 def estimate_tokens(text: str) -> int:
@@ -114,9 +129,27 @@ class MockLLM(LLMClient):
         return Completion(text, estimate_tokens(prompt) + 4 * len(messages), estimate_tokens(text), "end_turn")
 
 
-def make_client(provider: str, model: str | None = None, effort: str | None = "low") -> LLMClient:
+#: Default model per provider (--model overrides).
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "gemini": "gemini-2.5-flash-lite"}
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def make_client(provider: str, model: str | None = None, effort: str | None = "low",
+                thinking: str | None = None) -> LLMClient:
+    """Build a client. Keys come from the environment (see semop/env.py and .env.example).
+
+    ``effort="none"`` (or None) sends no effort / reasoning_effort parameter.
+    """
+    from semop.env import require_key
+
+    if effort in ("none", ""):
+        effort = None
+    model = model or DEFAULT_MODELS.get(provider)
     if provider == "anthropic":
-        return AnthropicClient(model or "claude-haiku-5-5", effort=effort)
+        return AnthropicClient(model, effort=effort, thinking=thinking)
     if provider == "openai":
-        return OpenAIClient(model or "gpt-6-luna", reasoning_effort=effort)
+        return OpenAIClient(model, reasoning_effort=effort, api_key=require_key("openai"))
+    if provider == "gemini":
+        return OpenAIClient(model, reasoning_effort=effort, api_key=require_key("gemini"),
+                            base_url=GEMINI_OPENAI_BASE_URL)
     raise ValueError(f"Unknown provider: {provider}")

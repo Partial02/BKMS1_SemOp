@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import semop  # noqa: E402
 from pipelines import recalls as Q  # noqa: E402
 from semop.data import load_recalls  # noqa: E402
+from semop.env import load_env  # noqa: E402
 from semop.llm import make_client  # noqa: E402
 from semop.runlog import RunLogger  # noqa: E402
 
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("which", choices=["q1", "q2"])
     ap.add_argument("--data", default="data/recalls_recall_listing.csv")
-    ap.add_argument("--provider", default="anthropic", choices=["anthropic", "openai"])
+    ap.add_argument("--provider", default="anthropic", choices=["anthropic", "openai", "gemini"])
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--effort", default="low")
     ap.add_argument("--budget", type=float, default=None)
@@ -121,6 +122,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--gold-dir", default="gold")
     ap.add_argument("--out-runs", default="runs/gold")
     args = ap.parse_args(argv)
+    load_env()
     semop.configure(lm=make_client(args.provider, args.model, args.effort), concurrency=args.concurrency,
                     budget_usd=args.budget)
     df = load_recalls(args.data)

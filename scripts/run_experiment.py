@@ -27,10 +27,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import semop  # noqa: E402
+from semop.env import load_env  # noqa: E402
 from pipelines.recalls import PLAN_RULES, build_plan  # noqa: E402
 from semop.data import load_recalls, stratified_sample  # noqa: E402
 from semop.llm import MockLLM, make_client  # noqa: E402
 from semop.mock import keyword_responder  # noqa: E402
+from semop.pricing import PRICES_PER_MTOK, is_priced  # noqa: E402
 from semop.runlog import BudgetExceeded, RunLogger  # noqa: E402
 
 
@@ -39,9 +41,14 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--plans", nargs="+", default=["all"], help=f"{list(PLAN_RULES)} or 'all'")
     ap.add_argument("--data", default="data/recalls_recall_listing.csv")
     ap.add_argument("--out", default="runs")
-    ap.add_argument("--provider", choices=["anthropic", "openai"], default="anthropic")
-    ap.add_argument("--model", default=None)
-    ap.add_argument("--effort", default="low")
+    ap.add_argument("--provider", choices=["anthropic", "openai", "gemini"], default="anthropic")
+    ap.add_argument("--model", default=None, help="default: claude-haiku-5-5 / gpt-6-luna / gemini-2.5-flash-lite")
+    ap.add_argument("--effort", default="low", help="low|medium|high|... or 'none' to send no effort parameter")
+    ap.add_argument("--thinking", choices=["default", "off", "adaptive"], default="default",
+                    help="(anthropic) 'off' disables thinking; 'default' sends nothing (Haiku 5.5 thinks adaptively)")
+    ap.add_argument("--price", nargs=2, type=float, metavar=("IN", "OUT"),
+                    help="USD per 1M input/output tokens for a model not listed in semop/pricing.py")
+    ap.add_argument("--env-file", default=None, help="file with API keys (default: <repo>/.env)")
     ap.add_argument("--concurrency", type=int, default=16)
     ap.add_argument("--max-retries", type=int, default=3)
     ap.add_argument("--budget", type=float, default=None, help="USD; stop a run when reached")
@@ -63,8 +70,17 @@ def main(argv: list[str] | None = None) -> list[dict]:
     args = ap.parse_args(argv)
 
     plans = list(PLAN_RULES) if args.plans == ["all"] else args.plans
-    lm = (MockLLM(keyword_responder, price_model=args.price_model) if args.dry_run
-          else make_client(args.provider, args.model, args.effort))
+    load_env(args.env_file)
+    if args.dry_run:
+        lm = MockLLM(keyword_responder, price_model=args.price_model)
+    else:
+        lm = make_client(args.provider, args.model, args.effort,
+                         thinking=None if args.thinking == "default" else args.thinking)
+    if args.price:
+        PRICES_PER_MTOK[lm.price_model] = tuple(args.price)
+    if not is_priced(lm.price_model):
+        ap.error(f"no price for {lm.price_model!r}: add it to semop/pricing.py or pass --price IN OUT "
+                 "(otherwise cost is logged as $0 and --budget never stops the run)")
     semop.configure(lm=lm, concurrency=args.concurrency, max_retries=args.max_retries,
                     log_prompts=not args.no_log_prompts, progress_bar=not args.no_progress,
                     budget_usd=None if args.dry_run else args.budget)

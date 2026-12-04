@@ -1,0 +1,7 @@
+# B3 (LOTUS) environment, separate from requirements.txt because lotus-ai needs pandas<3 and numpy<2.
+#   python -m venv .venv-b3 ; .\.venv-b3\Scripts\Activate.ps1 ; pip install -r requirements-b3.txt
+# Checked offline with lotus-ai 1.2.4 / litellm 1.112.1 (2026-12-04). sentence-transformers and
+# faiss-cpu come with lotus-ai and are only used by the Q2 join cascade (embedding proxy).
+lotus-ai==1.2.4
+litellm>=1.112   # knows claude-haiku-5-5 prices and passes output_config / thinking through
+tqdm>=4.66

@@ -11,7 +11,7 @@ CPSC 리콜 데이터(`data/recalls_recall_listing.csv`)에 대해 Q1·Q2를 실
 |---|---|---|---|---|
 | 1. 설치 | 실험 PC | 가상환경, 패키지, 오프라인 테스트 | `pip install -r requirements.txt` → `python -m pytest -q tests` | 테스트 통과 ([설치](#설치)) |
 | 2. 비용 추정 | 실험 PC | 모의 LLM으로 계획 확인과 비용 추정 (API 호출 없음) | `python -m scripts.run_experiment --plans all --dry-run` | `runs/dry_run/` ([실행 계획](#실행-계획)) |
-| 3. API 키 | 실험 PC | `ANTHROPIC_API_KEY` 환경 변수 설정 | PowerShell: `$env:ANTHROPIC_API_KEY = "..."` | ([API 키](#1-api-키)) |
+| 3. API 키 | 실험 PC | `.env.example`을 `.env`로 복사해 키(와 B2용 `B2_PG_DSN`) 입력 | `Copy-Item .env.example .env` | ([API 키](#1-api-키)) |
 | 4. 시험 실행 | 실험 PC | 작은 표본으로 실제 API 확인, 토큰·파싱 실패율 점검 | `... --sample 20 0 0 --budget 0.05 --out runs_smoke` | `runs_smoke/` ([순서](#2-순서)) |
 | 5. 본 실험 | 실험 PC | Q1 네 계획, Q2 표본 비교, Q2+O1 전체 (+ B2, B3) | `python -m scripts.run_experiment --plans ... --budget ... --evaluate` | `runs/<run>/`, 임시 리포트 `reports/<시각>/` ([순서](#2-순서)) |
 | 6. 정답 라벨링 | 팀원 각자 | 라벨링 시트 생성 → 채우기 → 검사 → 일치도 → 확정본 | `python -m scripts.gold_tools sheet/check/agree ...` | `gold/annotators/`, `gold/q1_gold.csv`, `gold/q2_gold.csv` ([gold/README.md](gold/README.md)) |
@@ -32,7 +32,8 @@ semop/
   optimizer.py        O1 predicate pushdown, O2 SemFilter/SemExtract 순서 변경
   executor.py         동시 요청, 재시도(모든 시도 로그), 예산 상한
   runlog.py           호출 로그, 연산자 요약, 행 단위 출력 저장
-  llm.py              Anthropic / OpenAI / Mock 클라이언트 (캐시 없음)
+  llm.py              Anthropic / OpenAI / Gemini(OpenAI 호환) / Mock 클라이언트 (캐시 없음)
+  env.py              .env에서 API 키와 B2 DSN 읽기
   prompts.py, parsing.py, predicates.py, schema.py, data.py, pricing.py, mock.py
   eval/metrics.py     F1, Macro-F1, 최종 답 오차, 계획 간 일치율, 비용 요약
   eval/gold.py        정답 파일 형식·정규화·검증, 라벨러 간 일치도(Cohen's kappa)
@@ -44,7 +45,7 @@ scripts/
   gold_tools.py       라벨링 시트 생성(sheet), 정답 파일 검사(check), 라벨러 간 일치도(agree)
 baselines/
   b2_postgres.sql, run_b2.py   B2: 비LLM SQL
-  b3_lotus.py                  B3: LOTUS (미검증, 아래 참고)
+  b3_lotus.py                  B3: LOTUS (별도 환경 requirements-b3.txt)
 gold/                   정답 파일: q1_gold.csv, q2_gold.csv(확정본, 채점에 자동 사용), annotators/(라벨러별),
                         q1_gold_draft.csv(초안). 형식과 작업 순서는 gold/README.md
 .github/workflows/      push마다 오프라인 테스트 + 정답 파일 검사
@@ -80,8 +81,9 @@ API 키 설정은 아래 [실제 API로 실행하기](#실제-api로-실행하�
 # 계획 트리 출력 + 비용 추정 (API 호출 없음, Haiku 5.5 가격으로 환산, 결과는 runs/dry_run/)
 python -m scripts.run_experiment --plans all --dry-run
 
-# B2 (PostgreSQL 15+, psql이 PATH에 있어야 함)
-python -m baselines.run_b2 --dsn postgresql://postgres@localhost/postgres --theta 0.3
+# B2 (PostgreSQL 15+ + pg_trgm, psycopg 드라이버; psql 불필요). 자세한 내용은 아래 "베이스라인 B2, B3"
+python -m baselines.run_b2 --check            # 연결·버전·pg_trgm 확인
+python -m baselines.run_b2 --theta 0.3        # DSN은 .env의 B2_PG_DSN
 ```
 
 출력되는 계획 트리는 아래(`Source`)에서 위로 읽으면 실행 순서입니다. 실제 API 실행은 아래 절을 보세요.
@@ -106,19 +108,25 @@ Claude Haiku 5.5는 temperature를 받지 않으므로 보내지 않습니다. �
 
 ### 1. API 키
 
-코드는 환경 변수만 읽습니다(`anthropic` / `openai` SDK 기본 동작). `.env` 파일은 자동으로 읽지 않습니다.
+**키를 넣는 곳: 저장소 루트의 `.env` 파일**(`.env.example`을 복사해서 채움). `.env`는 `.gitignore`에 있어 커밋되지 않습니다.
 
 ```powershell
-# Windows PowerShell: 현재 창에서만 유효
-$env:ANTHROPIC_API_KEY = "sk-ant-..."
-# 영구 설정(새 터미널부터 적용): setx ANTHROPIC_API_KEY "sk-ant-..."
+Copy-Item .env.example .env     # 그다음 .env를 열어 값 입력
 ```
 
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...     # macOS / Linux
+```dotenv
+ANTHROPIC_API_KEY=sk-ant-...     # --provider anthropic (기본). `ant auth login`으로 로그인했다면 비워도 됨
+OPENAI_API_KEY=sk-...            # --provider openai
+GEMINI_API_KEY=...               # --provider gemini
+B2_PG_DSN=postgresql://postgres:비밀번호@localhost:5432/postgres   # B2
 ```
 
-OpenAI를 쓰려면 `OPENAI_API_KEY`를 설정하고 `--provider openai`(기본 모델 `gpt-6-luna`)를 붙입니다. 키는 커밋하지 마세요.
+- `scripts/run_experiment.py`, `scripts/build_gold.py`, `baselines/run_b2.py`, `baselines/b3_lotus.py`가 시작할 때 `.env`를 읽습니다(`semop/env.py`). `run_experiment`는 `--env-file`로 다른 파일을 지정할 수 있습니다.
+- 셸에 이미 설정된 환경 변수가 `.env`보다 우선합니다(`$env:ANTHROPIC_API_KEY = "..."`도 그대로 동작).
+- 공급자·모델 선택: `--provider anthropic|openai|gemini`, `--model ...`. 기본 모델은 `claude-haiku-5-5` / `gpt-6-luna` / `gemini-2.5-flash-lite`. Gemini는 Google의 OpenAI 호환 엔드포인트로 호출합니다.
+- `semop/pricing.py`에 가격이 없는 모델은 비용이 $0으로 기록돼 `--budget`이 동작하지 않으므로 실행을 거부합니다. 표에 추가하거나 `--price 입력가 출력가`(USD/1M 토큰)를 주세요.
+- `--thinking off`(Anthropic): 사고(thinking)를 끕니다. Haiku 5.5는 기본으로 적응형 사고를 하고 사고 토큰은 출력 토큰으로 과금되므로, 단순 분류·추출에서는 비용이 크게 달라질 수 있습니다. 시험 실행에서 호출당 출력 토큰을 비교해 정하세요.
+- Gemini는 `--effort none`이면 추론 파라미터를 보내지 않습니다(`low` 등을 주면 사고가 켜짐).
 
 ### 2. 순서
 
@@ -148,7 +156,9 @@ python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
-| `--provider` / `--model` | `anthropic` / `claude-haiku-5-5` | `openai`면 `gpt-6-luna` |
+| `--provider` / `--model` | `anthropic` / `claude-haiku-5-5` | `openai`면 `gpt-6-luna`, `gemini`면 `gemini-2.5-flash-lite` |
+| `--thinking` | `default` | (Anthropic) `off`: 사고 끔, `adaptive`: 명시적으로 켬 |
+| `--price IN OUT` | 없음 | `semop/pricing.py`에 없는 모델의 USD/1M 토큰 가격 |
 | `--effort` | `low` | Anthropic `output_config.effort`, OpenAI `reasoning_effort` |
 | `--budget` | 없음 | 누적 비용(USD, 표준가)이 넘으면 그 계획을 중단. `meta.json`의 `status`에 `budget_exceeded`로 기록 |
 | `--concurrency` | 16 | 동시 요청 수. latency 비교를 위해 계획 간에 같은 값을 쓰고, 429(rate limit)가 잦으면 낮춤 |
@@ -208,6 +218,45 @@ python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 7. **Q1 answer / Q2 answer**: 질의의 최종 답을 run별로 나란히, 마지막 열은 정답, 마지막 행은 합계
 8. 표본으로 돌린 최적화 전 Q2의 전체 데이터 비용 외삽치
 
+## 베이스라인 B2, B3
+
+결과는 LLM 계획과 같은 형식의 run 폴더(`runs/<시각>_B2-Q1` 등)로 저장되므로 `scripts.evaluate --runs runs`가 함께 채점합니다.
+
+### B2: PostgreSQL (LLM 없음)
+
+1. PostgreSQL 15 이상 설치(Windows는 EDB 설치 프로그램, `pg_trgm`이 기본 포함). 설치 때 정한 비밀번호를 `.env`의 `B2_PG_DSN`에 넣습니다.
+2. 드라이버는 `requirements.txt`의 `psycopg[binary]`입니다. `psql`은 필요 없고, CSV는 `COPY FROM STDIN`으로 보내므로 서버가 한글 경로를 읽을 일도 없습니다.
+
+```powershell
+python -m baselines.run_b2 --check                  # 연결, 버전(15+), pg_trgm 확인만
+python -m baselines.run_b2 --theta 0.3 --repeat 3   # 시간은 3회 중앙값
+python -m baselines.run_b2 --dsn postgresql://postgres:PW@localhost:5432/postgres   # .env 대신 직접 지정
+```
+
+- `baselines/b2_postgres.sql`의 `-- @section`(setup / prepare / q1 / q2)별로 시간을 따로 잽니다(`meta.json`의 `section_runtime_s`). B2-Q1의 `runtime_s`는 prepare + q1, B2-Q2는 prepare + q2이고 CSV 적재 시간은 빠집니다.
+- 실행할 때마다 `b2` 스키마를 지우고 다시 만듭니다. `psql -f baselines/b2_postgres.sql`로 직접 돌려도 됩니다(파일 머리말 참고).
+- `--theta`: Q2 조인의 상품명 trigram 유사도 기준.
+
+### B3: LOTUS
+
+LOTUS(`lotus-ai`)는 pandas<3, numpy<2를 요구해 본 환경과 충돌하므로 **별도 가상환경**을 씁니다. 키는 같은 `.env`에서 읽습니다.
+
+```powershell
+python -m venv .venv-b3
+.\.venv-b3\Scripts\Activate.ps1
+pip install -r requirements-b3.txt
+
+python -m baselines.b3_lotus --query q1 --sample 20 0 0 --budget 0.05 --out runs_smoke   # 시험 실행
+python -m baselines.b3_lotus --query q1 --budget 2
+python -m baselines.b3_lotus --query q2 --budget 10                 # 조인 cascade(임베딩 프록시) 사용
+python -m baselines.b3_lotus --query q2 --no-cascade --sample 10 300 0 --budget 2
+```
+
+- 모델은 LiteLLM 이름으로 줍니다: 기본 `anthropic/claude-haiku-5-5`, 그 외 `openai/gpt-6-luna`, `gemini/gemini-2.5-flash-lite` 등. `--effort`, `--thinking off`는 본 실험과 같은 뜻입니다.
+- 공정한 비교를 위해 본 엔진과 맞춘 설정: 캐시 끔, 동시 요청 수(`--concurrency`, 기본 16), `max_tokens` 1024, 파싱 실패 시 False(LOTUS 기본값은 True), 허용 라벨 밖의 위험 유형은 `other`, temperature 미전송.
+- 연산자별 호출 수·토큰·비용·시간이 `operators.csv`에 남습니다. 비용은 `semop/pricing.py` 가격으로 계산하고 LiteLLM 계산값도 `litellm_cost_usd`로 함께 저장합니다.
+- 오프라인(가짜 응답)으로 Q1, Q2(cascade 없음) 경로와 요청 본문까지 확인했습니다. 실제 API 호출과 cascade(첫 실행 때 임베딩 모델 `intfloat/e5-base-v2` 다운로드)는 아직 돌려 보지 않았으니 시험 실행부터 하세요.
+
 ## 연산자
 
 ```python
@@ -257,5 +306,5 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 - 확정 정답(`gold/q1_gold.csv`, `gold/q2_gold.csv`)은 아직 없습니다. 그전까지 Q1은 검수 전 초안 `gold/q1_gold_draft.csv`로 채점되고, Q2 품질 지표는 나오지 않습니다(비용·일치율·답 표는 나옴).
 - `gold/q1_gold_draft.csv`는 검수 전 초안입니다(`gold/README.md` 참고). 특히 위험 유형 라벨은 키워드 규칙으로 1차 분류한 뒤 손으로 고친 것이라 B2(키워드 규칙)에 유리하게 편향돼 있을 수 있습니다.
-- `baselines/b3_lotus.py`는 LOTUS를 설치한 환경에서 아직 실행해 보지 않았습니다. 파일 머리말의 확인 사항을 먼저 보세요.
+- `baselines/b3_lotus.py`는 실제 API로는 아직 실행해 보지 않았습니다([B3](#b3-lotus) 참고).
 - 데이터 로딩 시 `Recall Number`가 비었거나 중복된 27행을 제외해 10,114행을 씁니다.

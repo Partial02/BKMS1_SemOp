@@ -6,3 +6,4 @@ reports/
 .env
 runs_smoke/
 .venv/
+.venv-b3/

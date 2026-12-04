@@ -2,9 +2,13 @@
 -- Q1 and Q2 in their best (already pushed-down) order, with keyword/regex rules in place
 -- of SemFilter and SemExtract and trigram similarity in place of SemJoin.
 --
+-- Normally run through baselines/run_b2.py (psycopg; no psql needed), which loads the CSV itself,
+-- times each "-- @section" separately and writes run directories that scripts/evaluate.py reads.
+-- Lines starting with a backslash or a colon are psql-only and are skipped by run_b2.py.
+-- Plain psql also works:
 -- psql -v csv="$(pwd)/data/recalls_recall_listing.csv" -v theta=0.3 -f baselines/b2_postgres.sql
--- (baselines/run_b2.py runs this and writes a run directory that scripts/evaluate.py reads.)
 
+-- @section setup
 \set ON_ERROR_STOP on
 \timing on
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -22,6 +26,7 @@ CREATE TABLE recalls_raw (
 \set copy_cmd '\\copy recalls_raw FROM ' :'csv' ' WITH (FORMAT csv, HEADER true)'
 :copy_cmd
 
+-- @section prepare
 CREATE TABLE recalls AS
 SELECT DISTINCT ON (recall_number)
        recall_number,
@@ -62,7 +67,7 @@ LEFT JOIN LATERAL (
   LIMIT 1
 ) h ON true;
 
--- ---------------------------------------------------------------- Q1
+-- @section q1
 -- filter(2026) -> keyword "children's product" -> hazard dictionary + harm regex -> groupby
 CREATE TABLE q1_rows AS
 WITH base AS (
@@ -82,7 +87,7 @@ SELECT hazard_type, count(*) AS n, avg((harm_reported = 'yes')::int)::float AS h
 FROM q1_rows WHERE is_child
 GROUP BY hazard_type ORDER BY n DESC;
 
--- ---------------------------------------------------------------- Q2
+-- @section q2
 -- filter(2026) / filter(2016-2025) -> hazard dictionary -> left join on
 -- (same hazard type AND product-name trigram similarity >= theta) -> per-recall flag -> groupby
 SELECT set_config('pg_trgm.similarity_threshold', :'theta', false);
@@ -101,6 +106,7 @@ CREATE TABLE q2_final AS
 SELECT n_matches > 0 AS repeated, "hazard_type:left", count(*) AS n
 FROM q2_per_left GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 
+-- @section report
 SELECT * FROM q1_final;
 SELECT repeated, count(*) AS n, round(100.0 * count(*) / sum(count(*)) OVER (), 1) AS pct
 FROM q2_per_left, LATERAL (SELECT n_matches > 0 AS repeated) x GROUP BY repeated;

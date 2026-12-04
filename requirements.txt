@@ -1,7 +1,8 @@
 pandas>=2.2
-anthropic>=0.40
+anthropic>=2.16   # output_config.effort and thinking passed as SDK parameters
 openai>=1.50
 tqdm>=4.66
 scikit-learn>=1.4   # scripts/build_gold.py (TF-IDF candidate pool)
 pytest>=8
-# B3 only: lotus-ai sentence-transformers faiss-cpu
+psycopg[binary]>=3.2   # B2 only: baselines/run_b2.py (PostgreSQL driver; psql not needed)
+# B3 (LOTUS) has its own environment: see requirements-b3.txt
