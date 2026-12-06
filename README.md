@@ -22,21 +22,20 @@ python -m pytest -q tests                      # 모두 passed
 Copy-Item .env.example .env
 python -m baselines.run_b2 --check             # "PostgreSQL 17.x, pg_trgm available." 이면 성공
 
-# 3. 실험 (모든 LLM 실행에 같은 설정)
-$S = @("--thinking", "off", "--effort", "low", "--concurrency", "16")
-python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke @S   # 시험 실행 (1분 미만)
-python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 @S                       # B0·B1 Q1 (약 50분)
-python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 @S                 # B0·B1 Q2 표본 (약 4시간)
+# 3. 실험 (기본 설정: --thinking off --effort low --concurrency 16. 바꾸지 말 것)
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke   # 시험 실행 (1분 미만)
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5                       # B0·B1 Q1 (약 50분)
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10                 # B0·B1 Q2 표본 (약 4시간)
 python -m baselines.run_b2 --theta 0.3 --repeat 3                                                    # B2 (수 초)
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 @S                       # Q2+O1 전체 (약 35시간, 항상 켜진 PC에서만)
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40                       # Q2+O1 전체 (약 35시간, 항상 켜진 PC에서만)
 
 # 4. B3 (LOTUS, 별도 가상환경)
 deactivate
 python -m venv .venv-b3
 .\.venv-b3\Scripts\Activate.ps1
 pip install -r requirements-b3.txt
-python -m baselines.b3_lotus --query q1 --budget 2 --thinking off --effort low --concurrency 16
-python -m baselines.b3_lotus --query q2 --budget 10 --thinking off --effort low --concurrency 16
+python -m baselines.b3_lotus --query q1 --budget 2
+python -m baselines.b3_lotus --query q2 --budget 10
 deactivate
 
 # 5. 채점 (API 호출 없음)
@@ -151,29 +150,27 @@ python -m baselines.run_b2 --check
 
 ### 6. 실험 실행 (한 번에)
 
-모든 실행에 **`--thinking off --effort low --concurrency 16`을 똑같이** 줍니다. 계획 간, 팀원 간 비용과 시간을 비교하려면 설정이 같아야 합니다.
+모든 실행이 **`--thinking off --effort low --concurrency 16`** 으로 돌아갑니다(셋 다 기본값이라 따로 줄 필요 없음). 계획 간, 팀원 간 비용과 시간을 비교하려면 설정이 같아야 하므로 바꾸지 마세요.
 API는 항상 실시간으로 호출하고 Batch API는 쓰지 않습니다(따로 끌 옵션 없음. latency 측정이 섞이지 않게 하려는 것).
 결과는 `runs/<B0~B3>/<Q1~Q2>/<시각>_<계획>/`에 쌓이고 이전 결과를 덮어쓰지 않으므로, 아래 블록을 한꺼번에 붙여 넣어도 되고 중간에 끊겼다면 그 줄부터 다시 실행하면 됩니다.
 
 ```powershell
-# 공통 설정 (PowerShell. bash는 아래 블록)
-$S = @("--thinking", "off", "--effort", "low", "--concurrency", "16")
-
+# PowerShell (bash도 명령은 같음)
 # (1) 시험 실행: 수 초, 수 센트. runs_smoke/에 따로 저장
-python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke @S
-python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke @S
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke
+python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke
 
 # (2) B0·B1, Q1: 네 계획, 전체 데이터
-python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 @S
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
 
 # (3) B0·B1, Q2: 최적화 전후를 같은 층화 표본에서
-python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 @S
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
 
 # (4) B2: SQL (LLM 없음)
 python -m baselines.run_b2 --theta 0.3 --repeat 3
 
 # (5) B1, Q2+O1 전체 (약 154만 쌍, 시간이 매우 오래 걸림. 아래 표 참고)
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 @S
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 
 # (6) 채점: runs/ 아래 전부
 python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
@@ -181,19 +178,18 @@ python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 
 ```bash
 # 같은 내용 (bash)
-S="--thinking off --effort low --concurrency 16"
-python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke $S
-python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke $S
-python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 $S
-python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 $S
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke
+python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
 python -m baselines.run_b2 --theta 0.3 --repeat 3
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 $S
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 ```
 
 - (1) 뒤에는 `runs_smoke/B1/Q1/<run>/operators.csv`에서 파싱 실패율(`parse_failure_rate`)이 0에 가까운지 확인하고 넘어가세요.
 - 서버에서 오래 돌릴 때는 SSH가 끊겨도 계속 돌도록 `tmux`(또는 `nohup ... &`) 안에서 실행하세요.
-- B3(LOTUS)는 별도 가상환경이 필요합니다. [B3](#b3-lotus) 절을 보고, 마찬가지로 `--thinking off --effort low --concurrency 16`을 주세요.
+- B3(LOTUS)는 별도 가상환경이 필요합니다. [B3](#b3-lotus) 절을 보고, 설정 기본값은 같습니다.
 
 ### 7. 결과 공유
 
@@ -321,7 +317,7 @@ B2_PG_DSN=postgresql://postgres:비밀번호@localhost:5432/postgres   # B2
 - 셸에 이미 설정된 환경 변수가 `.env`보다 우선합니다(`$env:ANTHROPIC_API_KEY = "..."`도 그대로 동작).
 - 공급자·모델 선택: `--provider anthropic|openai|gemini`, `--model ...`. 기본 모델은 `claude-haiku-5-5` / `gpt-6-luna` / `gemini-2.5-flash-lite`. Gemini는 Google의 OpenAI 호환 엔드포인트로 호출합니다.
 - `semop/pricing.py`에 가격이 없는 모델은 비용이 $0으로 기록돼 `--budget`이 동작하지 않으므로 실행을 거부합니다. 표에 추가하거나 `--price 입력가 출력가`(USD/1M 토큰)를 주세요.
-- `--thinking off`(Anthropic): 사고(thinking)를 끕니다. Haiku 5.5는 기본으로 적응형 사고를 하고 사고 토큰은 출력 토큰으로 과금되므로, 단순 분류·추출에서는 비용이 크게 달라질 수 있습니다. 시험 실행에서 호출당 출력 토큰을 비교해 정하세요.
+- `--thinking`(Anthropic): 기본값 `off`로 사고(thinking)를 끕니다. Haiku 5.5는 아무것도 보내지 않으면 적응형 사고를 하고 사고 토큰이 출력 토큰으로 과금되는데, 단순 분류·추출에는 필요 없어 꺼 둡니다. 켜서 비교하려면 `--thinking default`(모델에 맡김) 또는 `adaptive`.
 - Gemini는 `--effort none`이면 추론 파라미터를 보내지 않습니다(`low` 등을 주면 사고가 켜짐).
 
 ### 2. 순서
@@ -353,7 +349,7 @@ python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
 | `--provider` / `--model` | `anthropic` / `claude-haiku-5-5` | `openai`면 `gpt-6-luna`, `gemini`면 `gemini-2.5-flash-lite` |
-| `--thinking` | `default` | (Anthropic) `off`: 사고 끔, `adaptive`: 명시적으로 켬 |
+| `--thinking` | `off` | (Anthropic) `off`: 사고 끔, `default`: 아무것도 안 보냄(모델이 적응형 사고), `adaptive`: 명시적으로 켬 |
 | `--price IN OUT` | 없음 | `semop/pricing.py`에 없는 모델의 USD/1M 토큰 가격 |
 | `--effort` | `low` | Anthropic `output_config.effort`, OpenAI `reasoning_effort` |
 | `--budget` | 없음 | 누적 비용(USD, 표준가)이 넘으면 그 계획을 중단. `meta.json`의 `status`에 `budget_exceeded`로 기록 |
@@ -448,10 +444,12 @@ python -m baselines.b3_lotus --query q2 --budget 10                 # 조인 cas
 python -m baselines.b3_lotus --query q2 --no-cascade --sample 10 300 0 --budget 2
 ```
 
-- 모델은 LiteLLM 이름으로 줍니다: 기본 `anthropic/claude-haiku-5-5`, 그 외 `openai/gpt-6-luna`, `gemini/gemini-2.5-flash-lite` 등. `--effort`, `--thinking off`는 본 실험과 같은 뜻입니다.
+- 모델은 LiteLLM 이름으로 줍니다: 기본 `anthropic/claude-haiku-5-5`, 그 외 `openai/gpt-6-luna`, `gemini/gemini-2.5-flash-lite` 등. `--effort`(기본 `low`), `--thinking`(기본 `off`)은 본 실험과 같은 뜻입니다.
 - 공정한 비교를 위해 본 엔진과 맞춘 설정: 캐시 끔, 동시 요청 수(`--concurrency`, 기본 16), `max_tokens` 1024, 파싱 실패 시 False(LOTUS 기본값은 True), 허용 라벨 밖의 위험 유형은 `other`, temperature 미전송.
 - 연산자별 호출 수·토큰·비용·시간이 `operators.csv`에 남습니다. 비용은 `semop/pricing.py` 가격으로 계산하고 LiteLLM 계산값도 `litellm_cost_usd`로 함께 저장합니다.
-- 오프라인(가짜 응답)으로 Q1, Q2(cascade 없음) 경로와 요청 본문까지 확인했습니다. 실제 API 호출과 cascade(첫 실행 때 임베딩 모델 `intfloat/e5-base-v2` 다운로드)는 아직 돌려 보지 않았으니 시험 실행부터 하세요.
+- 추출 응답의 JSON은 본 엔진과 같은 규칙(`semop.parsing`)으로 읽습니다. Haiku 5.5가 JSON을 ```json 코드 블록으로 감싸 답하는데, LOTUS 기본 파서(`json.loads`)는 이를 전부 파싱 실패로 처리해 Q2가 "모든 리콜이 반복됨"이라는 틀린 결과를 냈기 때문입니다.
+- 실제 API로 작은 표본에서 확인했습니다(2026-12-06): Q1 30행, Q2 5×5행(cascade 있음/없음) 모두 파싱 실패 0. cascade는 첫 실행 때 임베딩 모델 `intfloat/e5-base-v2`를 내려받고, 표본이 작으면 전부 LLM으로 판정합니다.
+- LOTUS의 필터 프롬프트는 답 앞에 근거를 쓰게 해서 호출당 출력 토큰이 본 엔진(약 10개)보다 많습니다(약 80개). LOTUS 기본 동작이라 그대로 둡니다.
 
 ## 연산자
 
@@ -502,5 +500,5 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 ## 주의
 
 - Q2 정답은 2026 리콜 중 100건만 라벨링돼 있어, Q2 품질 지표는 그 100건(표본 run이면 표본과 겹치는 건)으로만 계산됩니다.
-- `baselines/b3_lotus.py`는 실제 API로는 아직 실행해 보지 않았습니다([B3](#b3-lotus) 참고).
+- `baselines/b3_lotus.py`는 작은 표본으로만 실제 API를 확인했고 전체 데이터로는 아직 돌리지 않았습니다([B3](#b3-lotus) 참고).
 - 데이터 로딩 시 `Recall Number`가 비었거나 중복된 27행을 제외해 10,114행을 씁니다.

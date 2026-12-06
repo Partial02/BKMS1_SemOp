@@ -45,6 +45,7 @@ sys.path.insert(0, str(ROOT))
 from pipelines import recalls as Q  # noqa: E402
 from semop.data import load_recalls, stratified_sample  # noqa: E402
 from semop.env import load_env  # noqa: E402
+from semop.parsing import parse_json_object  # noqa: E402
 from semop.pricing import cost_usd, is_priced  # noqa: E402
 from semop.runlog import new_run_dir  # noqa: E402
 
@@ -120,6 +121,19 @@ def _normalise(s: pd.Series, allowed: list[str], default: str) -> tuple[pd.Serie
     return raw.map(canon).where(ok, default), ok
 
 
+def _extract_post(answers: list[str], model, cot_reasoning: bool = False):
+    """LOTUS's extract postprocessor with our engine's JSON rule (semop.parsing): ```json fences and text
+    around the object are allowed. LOTUS's default json.loads fails on the fenced answers Haiku 5.5 gives,
+    which turned every Q2 extraction into a parse failure."""
+    from lotus.sem_ops.postprocessors import extract_postprocess
+    from lotus.types import SemanticExtractPostprocessOutput
+
+    if cot_reasoning:
+        return extract_postprocess(answers, model, cot_reasoning)
+    outs = [{k: str(v) for k, v in (parse_json_object(a) or {}).items()} for a in answers]
+    return SemanticExtractPostprocessOutput(raw_outputs=answers, outputs=outs, explanations=[None] * len(answers))
+
+
 def run_q1(df, tr: Tracker):
     y = df[df["year"] == 2026]
     child = tr.run("child_filter", "SemFilter", len(y),
@@ -129,7 +143,8 @@ def run_q1(df, tr: Tracker):
     tr.last(rows_out=len(kids))
     out_cols = {"hazard_type": _labels(Q.Q1_EXTRACT_OUTPUT["hazard_type"], Q.HAZARD_LABELS),
                 "harm_reported": _labels(Q.Q1_EXTRACT_OUTPUT["harm_reported"], ["yes", "no"])}
-    ext = tr.run("q1_extract", "SemExtract", len(kids), lambda: kids.sem_extract(Q.Q1_EXTRACT_INPUT, out_cols))
+    ext = tr.run("q1_extract", "SemExtract", len(kids), lambda: kids.sem_extract(Q.Q1_EXTRACT_INPUT, out_cols,
+                                                     postprocessor=_extract_post))
     for col in out_cols:
         if col not in ext.columns:
             ext[col] = None
@@ -153,7 +168,8 @@ def run_q2(df, tr: Tracker, cascade: bool, recall_target: float, precision_targe
                 "hazard_type": _labels(Q.Q2_EXTRACT_OUTPUT["hazard_type"], Q.HAZARD_LABELS)}
     sides = {}
     for side, frame in (("left", df[df["year"] == 2026]), ("right", df[df["year"].between(2016, 2025)])):
-        t = tr.run("q2_extract", "SemExtract", len(frame), lambda f=frame: f.sem_extract(Q.Q2_EXTRACT_INPUT, out_cols))
+        t = tr.run("q2_extract", "SemExtract", len(frame), lambda f=frame: f.sem_extract(Q.Q2_EXTRACT_INPUT, out_cols,
+                                                                      postprocessor=_extract_post))
         for col in out_cols:
             if col not in t.columns:
                 t[col] = None
@@ -192,7 +208,8 @@ def main(argv=None):
                     help="LiteLLM model name, e.g. anthropic/claude-haiku-5-5, openai/gpt-6-luna, "
                          "gemini/gemini-2.5-flash-lite")
     ap.add_argument("--effort", default="low", help="Anthropic output_config.effort / others reasoning_effort; 'none'")
-    ap.add_argument("--thinking", choices=["default", "off"], default="default", help="(anthropic) 'off' disables thinking")
+    ap.add_argument("--thinking", choices=["off", "default"], default="off",
+                    help="(anthropic) 'off' (default) disables thinking; 'default' sends nothing")
     ap.add_argument("--concurrency", type=int, default=16, help="LOTUS max_batch_size; keep equal to our runs")
     ap.add_argument("--budget", type=float, default=None, help="USD (LiteLLM prices); LOTUS stops when exceeded")
     ap.add_argument("--sample", nargs=3, type=int, metavar=("N2026", "N2016_2025", "NOTHER"),

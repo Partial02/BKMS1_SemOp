@@ -44,8 +44,9 @@ def main(argv: list[str] | None = None) -> list[dict]:
     ap.add_argument("--provider", choices=["anthropic", "openai", "gemini"], default="anthropic")
     ap.add_argument("--model", default=None, help="default: claude-haiku-5-5 / gpt-6-luna / gemini-2.5-flash-lite")
     ap.add_argument("--effort", default="low", help="low|medium|high|... or 'none' to send no effort parameter")
-    ap.add_argument("--thinking", choices=["default", "off", "adaptive"], default="default",
-                    help="(anthropic) 'off' disables thinking; 'default' sends nothing (Haiku 5.5 thinks adaptively)")
+    ap.add_argument("--thinking", choices=["off", "default", "adaptive"], default="off",
+                    help="(anthropic) 'off' (default) disables thinking; 'default' sends nothing "
+                         "(Haiku 5.5 then thinks adaptively); 'adaptive' turns it on explicitly")
     ap.add_argument("--price", nargs=2, type=float, metavar=("IN", "OUT"),
                     help="USD per 1M input/output tokens for a model not listed in semop/pricing.py")
     ap.add_argument("--env-file", default=None, help="file with API keys (default: <repo>/.env)")
