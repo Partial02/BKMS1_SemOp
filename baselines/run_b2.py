@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from semop.env import load_env  # noqa: E402
+from semop.data import Q2_LEFT_GOLD  # noqa: E402
 from semop.runlog import new_run_dir  # noqa: E402
 
 SQL_FILE = ROOT / "baselines" / "b2_postgres.sql"
@@ -132,6 +133,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--theta", type=float, default=0.3, help="pg_trgm similarity threshold for the Q2 join")
     ap.add_argument("--repeat", type=int, default=1, help="run prepare/q1/q2 N times, report the median")
     ap.add_argument("--out", default="runs")
+    ap.add_argument("--q2-left", default="gold",
+                    help="keep only these 2026 recalls in the Q2 output, like the LLM runs: 'gold' (default) = "
+                         "gold/q2_gold.csv, a CSV path with a 'Recall Number' column, or 'all'. The SQL still runs "
+                         "on every 2026 recall (it takes seconds), so runtime_s is for the full query")
     ap.add_argument("--check", action="store_true", help="only check the connection, version and pg_trgm")
     args = ap.parse_args(argv)
 
@@ -170,8 +175,19 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.out)
     d1 = write_run(out, stamp, "B2-Q1", {"child_filter": child, "q1_extract": extract, "q1_final": q1_final},
               q1_final, round(sec["prepare"] + sec["q1"], 3), extra)
+    extra2 = dict(extra)
+    if args.q2_left != "all":
+        path = Q2_LEFT_GOLD if args.q2_left == "gold" else Path(args.q2_left)
+        ids = set(pd.read_csv(path, dtype=str)["Recall Number"].str.strip())
+        n_all = len(per_left)
+        per_left = per_left[per_left["Recall Number:left"].isin(ids)].reset_index(drop=True)
+        q2_final = (per_left.assign(repeated=per_left["n_matches"] > 0)
+                    .groupby(["repeated", "hazard_type:left"]).size().rename("n").reset_index()
+                    .sort_values(["repeated", "n"], ascending=[True, False]).reset_index(drop=True))
+        extra2["q2_left_filter"] = {"ids": str(path.name if path == Q2_LEFT_GOLD else path), "n_left": len(per_left),
+                                    "n_left_all": n_all}
     d2 = write_run(out, stamp, "B2-Q2", {"q2_per_left": per_left, "q2_final": q2_final},
-              q2_final, round(sec["prepare"] + sec["q2"], 3), extra)
+              q2_final, round(sec["prepare"] + sec["q2"], 3), extra2)
     print(q1_final.to_string(index=False))
     print(f"Q2 repeated rate: {(per_left['n_matches'] > 0).mean():.1%}")
     print(f"-> {d1}, {d2}  sections: {sec}")

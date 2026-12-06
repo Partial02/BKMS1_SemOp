@@ -8,7 +8,7 @@ LOTUS needs pandas<3 and numpy<2, so it lives in its own virtual environment:
 
     python -m baselines.b3_lotus --query q1                             # Claude Haiku 5.5 (key from .env)
     python -m baselines.b3_lotus --query q1 --sample 20 0 0 --budget 0.05 --out runs_smoke   # smoke test
-    python -m baselines.b3_lotus --query q2 --budget 10                 # Q2 with LOTUS's join cascade
+    python -m baselines.b3_lotus --query q2 --budget 10                 # Q2 (cascade): 100 gold recalls x all 2016-25
     python -m baselines.b3_lotus --query q2 --no-cascade --sample 10 300 0 --budget 2
 
 Plans (already in the optimised order, as agreed for B3):
@@ -20,11 +20,14 @@ Plans (already in the optimised order, as agreed for B3):
       By default the join uses LOTUS's cascade with an embedding proxy (--no-cascade for the plain join).
 
 Settings kept equal to our engine where LOTUS allows it: no cache, the same concurrency
-(--concurrency, LOTUS max_batch_size), max_tokens 1024, a parse failure counts as False
+(--concurrency, LOTUS max_batch_size) and requests-per-minute cap (--rpm, LOTUS rate_limit), max_tokens 1024, a parse failure counts as False
 (sem_filter/sem_join default=False; LOTUS's default is True) and an out-of-list hazard label
 becomes "other". temperature is not sent (Claude Haiku 5.5 rejects it).
 
-Writes runs/<id>_B3-Q1 or _B3-Q2 with the same tags as our plans (child_filter, q1_extract,
+Q2 without --sample uses the same fixed left side as scripts.run_experiment (--q2-left, default the
+100 recalls of gold/q2_gold.csv, against every 2016-2025 recall).
+
+Writes runs/B3/Q1/<id>_B3-Q1 or runs/B3/Q2/<id>_B3-Q2 with the same tags as our plans (child_filter, q1_extract,
 q1_final, q2_extract, q2_per_left, q2_final) and one operators.csv row per LOTUS operator, so
 scripts/evaluate.py can score it next to the LLM plans.
 """
@@ -43,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipelines import recalls as Q  # noqa: E402
-from semop.data import load_recalls, stratified_sample  # noqa: E402
+from semop.data import load_recalls, q2_left_subset, stratified_sample  # noqa: E402
 from semop.env import load_env  # noqa: E402
 from semop.parsing import parse_json_object  # noqa: E402
 from semop.pricing import cost_usd, is_priced  # noqa: E402
@@ -104,7 +107,7 @@ def make_lm(args):
         extra["reasoning_effort"] = args.effort
     limit = UsageLimit(total_cost_limit=args.budget) if args.budget else UsageLimit()
     lm = CountingLM(model=args.model, max_tokens=1024, max_batch_size=args.concurrency,
-                    physical_usage_limit=limit, **extra)
+                    rate_limit=args.rpm or None, physical_usage_limit=limit, **extra)
     lm.kwargs.pop("temperature", None)  # Claude Haiku 5.5 returns 400 for temperature
     return lm
 
@@ -210,11 +213,16 @@ def main(argv=None):
     ap.add_argument("--effort", default="low", help="Anthropic output_config.effort / others reasoning_effort; 'none'")
     ap.add_argument("--thinking", choices=["off", "default"], default="off",
                     help="(anthropic) 'off' (default) disables thinking; 'default' sends nothing")
-    ap.add_argument("--concurrency", type=int, default=16, help="LOTUS max_batch_size; keep equal to our runs")
+    ap.add_argument("--concurrency", type=int, default=70, help="LOTUS max_batch_size; keep equal to our runs")
+    ap.add_argument("--rpm", type=int, default=3200,
+                    help="LOTUS rate_limit (requests per minute), default 3,200 = 80%% of 4,000 RPM; 0 = no cap")
     ap.add_argument("--budget", type=float, default=None, help="USD (LiteLLM prices); LOTUS stops when exceeded")
     ap.add_argument("--sample", nargs=3, type=int, metavar=("N2026", "N2016_2025", "NOTHER"),
                     help="year-stratified sample, same as scripts.run_experiment --sample")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--q2-left", default="gold",
+                    help="(q2, without --sample) left side = the 2026 recalls in this file, right = every 2016-2025 "
+                         "recall; 'gold' (default) = gold/q2_gold.csv, 'all' = every 2026 recall")
     ap.add_argument("--data", default=str(ROOT / "data" / "recalls_recall_listing.csv"))
     ap.add_argument("--no-cascade", action="store_true", help="(q2) run the join without a cascade")
     ap.add_argument("--recall-target", type=float, default=0.9)
@@ -244,6 +252,8 @@ def main(argv=None):
         df = stratified_sample(df, *args.sample, seed=args.seed)
         sample_desc = {"n_2026": args.sample[0], "n_2016_2025": args.sample[1], "n_other": args.sample[2],
                        "seed": args.seed, "rows": len(df)}
+    elif args.query == "q2" and args.q2_left != "all":
+        df, sample_desc = q2_left_subset(df, None if args.q2_left == "gold" else args.q2_left)
     tr = Tracker(lm, args.model.split("/", 1)[-1])
 
     t0 = time.perf_counter()
@@ -277,6 +287,7 @@ def main(argv=None):
             "model": {"client": "lotus", "model": args.model, "effort": args.effort, "thinking": args.thinking,
                       "lotus": getattr(lotus, "__version__", None), "litellm": getattr(litellm, "__version__", None)},
             "sample": sample_desc, "input_rows": len(df), "concurrency": args.concurrency,
+            "rpm_limit": args.rpm or None,
             "cascade": args.query == "q2" and not args.no_cascade, "cascade_stats": stats}
     (d / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
     if final is not None:

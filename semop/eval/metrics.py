@@ -263,3 +263,27 @@ def extrapolate_q2_baseline(run: dict, n_all: int) -> dict | None:
         total += per_call * calls
     est["total_cost_usd"] = total
     return est
+
+
+def extrapolate_q2_left(run: dict) -> dict | None:
+    """All-2026 cost and time of a Q2 run whose left side was fixed (meta['sample']['q2_left']).
+
+    The left extraction (first q2_extract operator) and the join grow with the number of left
+    recalls, so they are scaled by n_left_all / n_left; the right extraction and the rest are kept."""
+    info = run["meta"].get("sample") or {}
+    ops = run["ops"]
+    if "q2_left" not in info or ops.empty or not info.get("n_left") or "tag" not in ops:
+        return None
+    k = info["n_left_all"] / info["n_left"]
+    ext = ops.index[ops["tag"] == "q2_extract"]
+    scaled = ops.index[ops["tag"] == "q2_join"].union(ext[:1])
+    est = {"basis": "q2_left", "q2_left": info["q2_left"], "n_left": info["n_left"],
+           "n_left_all": info["n_left_all"], "scale": round(k, 4),
+           "join_pairs": info["n_left_all"] * info.get("n_right", 0)}
+    for col in ("llm_calls", "input_tokens", "output_tokens", "cost_usd"):
+        if col in ops:
+            est[col] = float(ops[col].sum() + (k - 1) * ops.loc[scaled, col].sum())
+    if "runtime_s" in ops:  # run wall time, with the scaled operators' share stretched
+        est["runtime_s"] = float(run["meta"].get("runtime_s", 0) + (k - 1) * ops.loc[scaled, "runtime_s"].sum())
+    est["total_cost_usd"] = est.get("cost_usd", 0.0)
+    return est

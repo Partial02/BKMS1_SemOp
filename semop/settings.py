@@ -13,7 +13,11 @@ if TYPE_CHECKING:
 class Settings:
     lm: "LLMClient | None" = None
     # Number of LLM requests in flight at once. Keep it fixed across plans so latency is comparable.
-    concurrency: int = 16
+    # 70 = 80% of a 4,000 RPM account at about 1.3 s per call (3,200 x 1.3 / 60).
+    concurrency: int = 70
+    # Client-side cap on requests started per minute (retries included); None = no cap.
+    # scripts/run_experiment.py sets it (default 3,200 = 80% of 4,000 RPM) for real API runs.
+    rpm_limit: int | None = None
     # Retries after the first failed attempt. Every attempt is logged as its own call.
     max_retries: int = 3
     backoff_base_s: float = 1.0

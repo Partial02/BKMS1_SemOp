@@ -26,7 +26,9 @@ Writes to --out:
 Agreement and optimisation effect compare each optimised plan (Q1+O1, ...) with the
 unoptimised plan of the same query run on the same data (same sample, or both full).
 For Q2, if the unoptimised run used a sample, the full-data cost is extrapolated from its
-per-call costs (--n-all).
+per-call costs (--n-all). A Q2 run with a fixed left side (run_experiment / b3_lotus --q2-left, default:
+the 100 recalls of gold/q2_gold.csv against every 2016-2025 recall) is extrapolated to all 2026 recalls
+by scaling the left extraction and the join by n_left_all / n_left.
 """
 
 from __future__ import annotations
@@ -235,7 +237,9 @@ def main(argv: list[str] | None = None) -> dict:
                                          **{k: {"base": bc[k], "this": res["cost"][k]}
                                             for k in ("llm_calls", "input_tokens", "output_tokens", "cost_usd",
                                                       "runtime_s")}}
-            if plan == "Q2" and run["meta"].get("sample") and args.n_all:
+            if "q2_left" in (run["meta"].get("sample") or {}):
+                res["full_data_cost_estimate"] = M.extrapolate_q2_left(run)
+            elif plan == "Q2" and run["meta"].get("sample") and args.n_all:
                 res["full_data_cost_estimate"] = M.extrapolate_q2_baseline(run, args.n_all)
         results[run["meta"]["run_id"]] = res
 
@@ -417,7 +421,12 @@ def _report(results: dict, labels: dict[str, str], q1_table: pd.DataFrame, q2_ta
 
     for r in results.values():
         e = r.get("full_data_cost_estimate")
-        if e:
+        if e and e.get("basis") == "q2_left":
+            lines += ["", f"{r['plan']} on all {e['n_left_all']} 2026 recalls (extrapolated x{e['scale']:.2f} from "
+                          f"{r['run_id']}, left side = {e['n_left']} recalls of `{e['q2_left']}`): "
+                          f"{e['join_pairs']:,} join pairs, about {e.get('llm_calls', 0):,.0f} LLM calls, "
+                          f"${e['total_cost_usd']:.2f}, {e.get('runtime_s', 0) / 3600:.1f} h."]
+        elif e:
             lines += ["", f"Q2 unoptimised on full data (extrapolated from {r['run_id']}): "
                           f"{e['join_pairs']:,} join pairs, about ${e['total_cost_usd']:.0f}."]
     return lines

@@ -22,12 +22,12 @@ python -m pytest -q tests                      # 모두 passed
 Copy-Item .env.example .env
 python -m baselines.run_b2 --check             # "PostgreSQL 17.x, pg_trgm available." 이면 성공
 
-# 3. 실험 (기본 설정: --thinking off --effort low --concurrency 16. 바꾸지 말 것)
+# 3. 실험 (기본 설정: --thinking off --effort low --concurrency 70 --rpm 3200. 바꾸지 말 것)
 python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke   # 시험 실행 (1분 미만)
-python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5                       # B0·B1 Q1 (약 50분)
-python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10                 # B0·B1 Q2 표본 (약 4시간)
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5                       # B0·B1 Q1 (약 15분)
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10                 # B0·B1 Q2 표본 (약 1시간)
 python -m baselines.run_b2 --theta 0.3 --repeat 3                                                    # B2 (수 초)
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40                       # Q2+O1 전체 (약 35시간, 항상 켜진 PC에서만)
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 10                       # Q2+O1: 정답 100건 x 2016-25 전체 (약 1.5시간)
 
 # 4. B3 (LOTUS, 별도 가상환경)
 deactivate
@@ -150,7 +150,7 @@ python -m baselines.run_b2 --check
 
 ### 6. 실험 실행 (한 번에)
 
-모든 실행이 **`--thinking off --effort low --concurrency 16`** 으로 돌아갑니다(셋 다 기본값이라 따로 줄 필요 없음). 계획 간, 팀원 간 비용과 시간을 비교하려면 설정이 같아야 하므로 바꾸지 마세요.
+모든 실행이 **`--thinking off --effort low --concurrency 70 --rpm 3200`** 으로 돌아갑니다(모두 기본값이라 따로 줄 필요 없음). 계획 간, 팀원 간 비용과 시간을 비교하려면 설정이 같아야 하므로 바꾸지 마세요.
 API는 항상 실시간으로 호출하고 Batch API는 쓰지 않습니다(따로 끌 옵션 없음. latency 측정이 섞이지 않게 하려는 것).
 결과는 `runs/<B0~B3>/<Q1~Q2>/<시각>_<계획>/`에 쌓이고 이전 결과를 덮어쓰지 않으므로, 아래 블록을 한꺼번에 붙여 넣어도 되고 중간에 끊겼다면 그 줄부터 다시 실행하면 됩니다.
 
@@ -169,8 +169,8 @@ python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 1
 # (4) B2: SQL (LLM 없음)
 python -m baselines.run_b2 --theta 0.3 --repeat 3
 
-# (5) B1, Q2+O1 전체 (약 154만 쌍, 시간이 매우 오래 걸림. 아래 표 참고)
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
+# (5) B1, Q2+O1: 왼쪽 = gold/q2_gold.csv의 2026 리콜 100건, 오른쪽 = 2016-2025 전체 2,928건 (29만 쌍)
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 10
 
 # (6) 채점: runs/ 아래 전부
 python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
@@ -183,7 +183,7 @@ python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --ou
 python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
 python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
 python -m baselines.run_b2 --theta 0.3 --repeat 3
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 10
 python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 ```
 
@@ -199,20 +199,21 @@ python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 
 계산은 전부 Anthropic 서버에서 하고, 로컬은 요청을 보내고 결과를 받아 적기만 합니다. 그래서 **CPU, GPU, 메모리는 노트북으로 충분합니다.** 걸리는 것은 **시간**(얼마나 오래 켜 두어야 하나)과 **API 계정의 분당 요청 한도**입니다.
 
-아래 시간은 실측치로 계산했습니다. 시험 실행(`--thinking off`)에서 호출당 지연 중앙값이 1.3초였고, 동시 16개면 약 12 호출/초(분당 약 740회)입니다. 비용은 dry run 추정치(Haiku 5.5 표준가)입니다.
+아래 시간은 실측치로 계산했습니다. 시험 실행(`--thinking off`)에서 호출당 지연 중앙값이 1.3초였고, 동시 70개면 약 54 호출/초인데 `--rpm 3200`(분당 4,000회 한도의 80%)으로 분당 3,200회(약 53 호출/초)에 묶입니다. 비용은 dry run 추정치(Haiku 5.5 표준가)입니다.
 
 | 단계 | LLM 호출 | 예상 시간 | 예상 비용 | 노트북 |
 |---|---|---|---|---|
 | (1) 시험 실행 | 수십 | 1분 미만 | < $0.01 | 가능 |
-| (2) Q1 네 계획 | 약 3.5만 | 약 50분 | 약 $1.3 | 가능 |
-| (3) Q2, Q2+O1 표본 | 약 17만 | 약 4시간 | 약 $2.5 | 가능 (전원 연결, 절전 끔) |
+| (2) Q1 네 계획 | 약 3.5만 | 약 15분 | 약 $1.3 | 가능 |
+| (3) Q2, Q2+O1 표본 | 약 17만 | 약 1시간 | 약 $2.5 | 가능 (전원 연결, 절전 끔) |
 | (4) B2 | 0 | 1분 미만 (실측 약 10초) | $0 | 가능 |
-| (5) Q2+O1 전체 | 약 154만 | **약 35시간** | 약 $23 | 현실적으로 어려움 |
+| (5) Q2+O1 (정답 100건 x 2,928) | 약 29.6만 | 약 1.5시간 | 약 $4.5 | 가능 (전원 연결, 절전 끔) |
+| (참고) Q2+O1, `--q2-left all` | 약 154만 | 약 8시간 | 약 $23 | 항상 켜진 PC에서만 (기본 실험에는 불필요) |
 | B3 Q1·Q2 | 측정 전 | Q1은 (2)와 비슷한 규모로 예상 | 측정 전 | Q1 가능. Q2 cascade는 첫 실행 때 임베딩 모델을 받고 CPU로 계산해 조금 더 걸림 |
 
-- **(1)~(4)와 B3는 서버 없이 노트북으로 충분히 돌릴 수 있습니다.** 다 합쳐 반나절 정도입니다. 다만 실행 중에는 절전 모드를 끄고 네트워크를 유지해야 합니다.
-- **(5)는 하루 반 동안 끊김 없이 켜 두어야 합니다.** 중간에 끊기면 이어서 돌리는 기능이 없어 처음부터 다시 해야 하므로, 항상 켜져 있는 서버(또는 PC)에서 `tmux`로 돌리는 것이 맞습니다. 분당 한도가 높은 계정이면 `--concurrency`를 올려 줄일 수 있지만, 그러면 다른 계획과 시간 비교가 어긋납니다.
-- **분당 요청 한도:** 동시 16개는 분당 약 740회를 보냅니다. 새로 만든 API 계정은 한도가 이보다 낮을 수 있어, 그러면 429 오류와 재시도로 훨씬 느려집니다. 실행 전에 Anthropic Console의 Limits 페이지에서 확인하세요.
+- **(1)~(5)와 B3는 서버 없이 노트북으로 충분히 돌릴 수 있습니다.** 다 합쳐 서너 시간 정도입니다. 다만 실행 중에는 절전 모드를 끄고 네트워크를 유지해야 합니다.
+- **(5)는 Q2의 왼쪽을 정답 파일의 2026 리콜 100건으로 고정합니다(`--q2-left`, 기본 `gold`).** 각 리콜은 여전히 2016-2025 전체와 비교되므로 판정은 전체 실행과 같고, 왼쪽 개수만 줄어듭니다. `scripts.evaluate`가 2026 전체 525건 기준 비용·시간을 `n_left_all / n_left` 배로 외삽합니다. B2, B3 Q2도 같은 100건 기준으로 맞춥니다.
+- **분당 요청 한도:** 기본값은 분당 4,000회 계정을 기준으로 80%인 3,200회(`--rpm`, 재시도 포함)로 제한합니다. 한도가 더 낮은 계정이면 429 오류와 재시도로 훨씬 느려지므로, 실행 전에 Anthropic Console의 Limits 페이지에서 확인하고 `--rpm`을 한도의 80%로 낮추세요(이때도 팀 전체가 같은 값을 써야 시간 비교가 맞습니다).
 - **시간 비교는 한 컴퓨터에서:** `runtime_s`는 컴퓨터와 네트워크에 따라 달라집니다. 보고서에서 계획끼리 시간을 비교할 run들은 같은 컴퓨터, 같은 설정으로 돌린 것만 쓰세요. 다른 팀원 PC의 run은 비용과 품질 지표(호출 수, 토큰, F1 등)를 확인하거나 재현하는 데 씁니다.
 
 ## 구성
@@ -337,8 +338,9 @@ python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5
 # (3) Q2 베이스라인과 Q2+O1을 같은 층화 표본에서 (판정 일치율 비교용)
 python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10
 
-# (4) Q2+O1 전체 (약 154만 쌍): 프롬프트 로그를 빼서 용량을 줄임
-python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
+# (4) Q2+O1: 정답 100건 x 2016-2025 전체 (29만 쌍). 프롬프트 로그를 빼서 용량을 줄임
+#     2026 전체(525건, 약 154만 쌍)는 --q2-left all. 기본값이면 evaluate가 525건 기준 비용·시간을 외삽
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 10
 ```
 
 최적화 전 Q2는 표본 없이 실행하면 약 1억 쌍이라 기본적으로 건너뜁니다(`--force-full-q2`로 강제).
@@ -353,7 +355,9 @@ python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 | `--price IN OUT` | 없음 | `semop/pricing.py`에 없는 모델의 USD/1M 토큰 가격 |
 | `--effort` | `low` | Anthropic `output_config.effort`, OpenAI `reasoning_effort` |
 | `--budget` | 없음 | 누적 비용(USD, 표준가)이 넘으면 그 계획을 중단. `meta.json`의 `status`에 `budget_exceeded`로 기록 |
-| `--concurrency` | 16 | 동시 요청 수. latency 비교를 위해 계획 간에 같은 값을 쓰고, 429(rate limit)가 잦으면 낮춤 |
+| `--concurrency` | 70 | 동시 요청 수(호출당 1.3초 기준 분당 4,000회의 80%). latency 비교를 위해 계획 간에 같은 값을 씀 |
+| `--rpm` | 3200 | 분당 요청 시작 수 상한(재시도 포함). `0`이면 제한 없음. `--dry-run`에는 적용 안 됨 |
+| `--q2-left` | `gold` | 표본 없는 Q2 계획의 왼쪽: `gold` = `gold/q2_gold.csv`의 100건, CSV 경로(`Recall Number` 열), `all` = 2026 전체 |
 | `--max-retries` | 3 | 실패 시 재시도. 모든 시도가 로그에 남음 |
 | `--sample N2026 N2016_2025 NOTHER` | 전체 | 연도 층화 표본. `--seed`(기본 0)로 고정 |
 | `--no-log-prompts` | 꺼짐 | `calls.jsonl.gz`에 프롬프트를 저장하지 않음 |
@@ -440,12 +444,12 @@ pip install -r requirements-b3.txt
 
 python -m baselines.b3_lotus --query q1 --sample 20 0 0 --budget 0.05 --out runs_smoke   # 시험 실행
 python -m baselines.b3_lotus --query q1 --budget 2
-python -m baselines.b3_lotus --query q2 --budget 10                 # 조인 cascade(임베딩 프록시) 사용
+python -m baselines.b3_lotus --query q2 --budget 10                 # 정답 100건 x 2016-25 전체, 조인 cascade(임베딩 프록시) 사용
 python -m baselines.b3_lotus --query q2 --no-cascade --sample 10 300 0 --budget 2
 ```
 
 - 모델은 LiteLLM 이름으로 줍니다: 기본 `anthropic/claude-haiku-5-5`, 그 외 `openai/gpt-6-luna`, `gemini/gemini-2.5-flash-lite` 등. `--effort`(기본 `low`), `--thinking`(기본 `off`)은 본 실험과 같은 뜻입니다.
-- 공정한 비교를 위해 본 엔진과 맞춘 설정: 캐시 끔, 동시 요청 수(`--concurrency`, 기본 16), `max_tokens` 1024, 파싱 실패 시 False(LOTUS 기본값은 True), 허용 라벨 밖의 위험 유형은 `other`, temperature 미전송.
+- 공정한 비교를 위해 본 엔진과 맞춘 설정: 캐시 끔, 동시 요청 수(`--concurrency`, 기본 70), 분당 요청 상한(`--rpm`, 기본 3200, LOTUS `rate_limit`), Q2 왼쪽(`--q2-left`, 기본 정답 100건), `max_tokens` 1024, 파싱 실패 시 False(LOTUS 기본값은 True), 허용 라벨 밖의 위험 유형은 `other`, temperature 미전송.
 - 연산자별 호출 수·토큰·비용·시간이 `operators.csv`에 남습니다. 비용은 `semop/pricing.py` 가격으로 계산하고 LiteLLM 계산값도 `litellm_cost_usd`로 함께 저장합니다.
 - 추출 응답의 JSON은 본 엔진과 같은 규칙(`semop.parsing`)으로 읽습니다. Haiku 5.5가 JSON을 ```json 코드 블록으로 감싸 답하는데, LOTUS 기본 파서(`json.loads`)는 이를 전부 파싱 실패로 처리해 Q2가 "모든 리콜이 반복됨"이라는 틀린 결과를 냈기 때문입니다.
 - 실제 API로 작은 표본에서 확인했습니다(2026-12-06): Q1 30행, Q2 5×5행(cascade 있음/없음) 모두 파싱 실패 0. cascade는 첫 실행 때 임베딩 모델 `intfloat/e5-base-v2`를 내려받고, 표본이 작으면 전부 LLM으로 판정합니다.
@@ -456,7 +460,7 @@ python -m baselines.b3_lotus --query q2 --no-cascade --sample 10 300 0 --budget 
 ```python
 import semop
 from semop import Pred
-semop.configure(lm=semop.AnthropicClient("claude-haiku-5-5", effort="low"), concurrency=16, budget_usd=5)
+semop.configure(lm=semop.AnthropicClient("claude-haiku-5-5", effort="low"), concurrency=70, rpm_limit=3200, budget_usd=5)
 
 kids = semop.sem_filter(df, "{Name of product} described as {Description} is a children's product")
 ext  = semop.sem_extract(kids, ["Recall Heading"], {"hazard_type": "primary hazard"},

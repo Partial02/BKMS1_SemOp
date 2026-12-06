@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import threading
 import time
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -46,9 +47,40 @@ def _progress(total: int, desc: str, enabled: bool):
         return None
 
 
+class _Pacer:
+    """Spaces request starts at least 60/rpm seconds apart across all worker threads."""
+
+    def __init__(self, rpm: int | None):
+        self.interval = 60.0 / rpm if rpm else 0.0
+        self.next_t = 0.0
+        self.lock = threading.Lock()
+
+    def wait(self) -> None:
+        if not self.interval:
+            return
+        with self.lock:
+            now = time.perf_counter()
+            t = max(now, self.next_t)
+            self.next_t = t + self.interval
+        if t > now:
+            time.sleep(t - now)
+
+
+_pacer = _Pacer(None)
+
+
+def _get_pacer() -> _Pacer:
+    """One pacer per rpm value, shared by every operator so the cap holds for the whole run."""
+    global _pacer
+    rpm = settings.rpm_limit
+    if (60.0 / rpm if rpm else 0.0) != _pacer.interval:
+        _pacer = _Pacer(rpm)
+    return _pacer
+
+
 def run_requests(requests: list[LLMRequest], rec: OpRecorder, parse: ParseFn, default: Any,
                  progress_bar: bool | None = None) -> list[LLMResult]:
-    """Send ``requests`` with ``settings.concurrency`` workers.
+    """Send ``requests`` with ``settings.concurrency`` workers, at most ``settings.rpm_limit`` starts a minute.
 
     A request that still fails after ``settings.max_retries`` retries gets ``default``
     with ``parse_ok=False``. Each attempt is logged as a separate call.
@@ -59,12 +91,14 @@ def run_requests(requests: list[LLMRequest], rec: OpRecorder, parse: ParseFn, de
     logger = rec.logger
     results: list[LLMResult | None] = [None] * len(requests)
     bar = _progress(len(requests), rec.op_id, settings.progress_bar if progress_bar is None else progress_bar)
+    pacer = _get_pacer()
 
     def work(i: int) -> None:
         req = requests[i]
         attempt = 0
         while True:
             logger.check_budget()
+            pacer.wait()
             attempt += 1
             started, t0 = _now(), time.perf_counter()
             text = err = stop = None

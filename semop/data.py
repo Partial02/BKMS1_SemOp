@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from pathlib import Path
 
 import pandas as pd
 
@@ -46,3 +47,31 @@ def stratified_sample(df: pd.DataFrame, n_2026: int, n_2016_2025: int, n_other: 
         pool = df[band == name]
         parts.append(pool.sample(min(n, len(pool)), random_state=seed))
     return pd.concat(parts).sort_index().reset_index(drop=True)
+
+
+# ---- Q2 left side: the 2026 recalls of gold/q2_gold.csv -------------------------------------------
+Q2_LEFT_GOLD = Path(__file__).resolve().parents[1] / "gold" / "q2_gold.csv"
+
+
+def q2_left_subset(df: pd.DataFrame, ids_path: str | Path | None = None) -> tuple[pd.DataFrame, dict]:
+    """Rows for a Q2 run whose left side is fixed: the 2026 recalls listed in ``ids_path``
+    (default gold/q2_gold.csv, the 100 labelled recalls) and every 2016-2025 recall.
+
+    Each left recall is still compared with the whole right side, so its decision is the same as in
+    a full run; only the number of left recalls shrinks. Cost and time of the full run scale with the
+    left side (scripts.evaluate extrapolates by n_left_all / n_left)."""
+    path = Path(ids_path) if ids_path else Q2_LEFT_GOLD
+    ids = set(pd.read_csv(path, dtype=str)["Recall Number"].str.strip())
+    is_2026 = df["year"] == 2026
+    left = is_2026 & df["Recall Number"].isin(ids)
+    right = df["year"].between(2016, 2025)
+    missing = ids - set(df.loc[is_2026, "Recall Number"])
+    if missing:
+        raise ValueError(f"{len(missing)} ids in {path} are not 2026 recalls of the data: {sorted(missing)[:5]}")
+    try:
+        shown = str(path.resolve().relative_to(Q2_LEFT_GOLD.parents[1]))
+    except ValueError:
+        shown = str(path)
+    desc = {"q2_left": shown.replace("\\", "/"), "n_left": int(left.sum()), "n_left_all": int(is_2026.sum()),
+            "n_right": int(right.sum()), "rows": int((left | right).sum())}
+    return df[left | right].reset_index(drop=True), desc

@@ -311,3 +311,29 @@ def test_q1_gold_unlisted_recalls_are_negatives(tmp_path):
     summary = pd.read_csv(tmp_path / "rep" / "summary.csv")
     for col in ("hazard_acc@1", "hazard_acc@2", "hazard_macro_f1@2", "count_mae@1", "count_mae@2"):
         assert col in summary.columns, col
+
+
+def test_rpm_limit_spaces_request_starts():
+    import threading
+    import time
+
+    from semop.executor import LLMRequest, run_requests
+
+    starts, lock = [], threading.Lock()
+
+    class Clock(MockLLM):
+        def complete(self, messages, max_tokens):
+            with lock:
+                starts.append(time.perf_counter())
+            return super().complete(messages, max_tokens)
+
+    semop.configure(lm=Clock(lambda m: "yes"), concurrency=8, rpm_limit=1200)  # one start per 50 ms
+    try:
+        logger = RunLogger(None, "pace")
+        reqs = [LLMRequest([{"role": "user", "content": "x"}], {"row_id": i}, 16) for i in range(8)]
+        run_requests(reqs, logger.op("SemFilter", "pace"), lambda t: (True, True), False, progress_bar=False)
+    finally:
+        semop.configure(rpm_limit=None)
+    starts.sort()
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert len(starts) == 8 and min(gaps) >= 0.045  # 8 concurrent workers, yet starts are 50 ms apart
