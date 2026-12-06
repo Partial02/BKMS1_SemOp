@@ -3,6 +3,51 @@
 CPSC 리콜 데이터(`data/recalls_recall_listing.csv`)에 대해 Q1·Q2를 실행하는 작은 semantic operator 엔진입니다.
 연산자 API와 설계는 [LOTUS](https://github.com/lotus-data/lotus)를 참고했지만 LOTUS를 import하거나 코드를 복사하지 않았습니다(LOTUS는 B3 베이스라인에서만 사용).
 
+## 빠른 시작: 돌려야 하는 명령만
+
+아래를 위에서부터 순서대로 실행하면 됩니다(Windows PowerShell 기준). 설명, Linux·macOS 명령, 문제 해결은 [처음부터 실행하기](#처음부터-실행하기-팀원용)를 보세요.
+
+**미리 준비:** Python 3.12, Anthropic API 키, PostgreSQL 15 이상(B2용, `winget install -e --id PostgreSQL.PostgreSQL.17`. 설치 때 정한 비밀번호를 기억).
+
+```powershell
+# 1. 레포 받기와 설치
+git clone https://github.com/Partial02/BKMS1_SemOp.git
+cd BKMS1_SemOp
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m pytest -q tests                      # 모두 passed
+
+# 2. 키 설정: .env를 열어 ANTHROPIC_API_KEY와 B2_PG_DSN의 비밀번호를 채움
+Copy-Item .env.example .env
+python -m baselines.run_b2 --check             # "PostgreSQL 17.x, pg_trgm available." 이면 성공
+
+# 3. 실험 (모든 LLM 실행에 같은 설정)
+$S = @("--thinking", "off", "--effort", "low", "--concurrency", "16")
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke @S   # 시험 실행 (1분 미만)
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 @S                       # B0·B1 Q1 (약 50분)
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 @S                 # B0·B1 Q2 표본 (약 4시간)
+python -m baselines.run_b2 --theta 0.3 --repeat 3                                                    # B2 (수 초)
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 @S                       # Q2+O1 전체 (약 35시간, 항상 켜진 PC에서만)
+
+# 4. B3 (LOTUS, 별도 가상환경)
+deactivate
+python -m venv .venv-b3
+.\.venv-b3\Scripts\Activate.ps1
+pip install -r requirements-b3.txt
+python -m baselines.b3_lotus --query q1 --budget 2 --thinking off --effort low --concurrency 16
+python -m baselines.b3_lotus --query q2 --budget 10 --thinking off --effort low --concurrency 16
+deactivate
+
+# 5. 채점 (API 호출 없음)
+.\.venv\Scripts\Activate.ps1
+python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final   # 결과: reports/final/report.md
+```
+
+- 결과는 `runs/<B0~B3>/<Q1~Q2>/<시각>_<계획>/`에 쌓이고 덮어쓰지 않습니다. 중간에 끊기면 그 줄부터 다시 실행하세요.
+- 시험 실행 뒤 `runs_smoke/B1/Q1/<run>/operators.csv`의 `parse_failure_rate`가 0에 가까운지 확인하고 넘어가세요.
+- 계획 간 실행 시간 비교는 같은 PC에서 돌린 run끼리만 하세요([소요 시간](#서버-없이-돌릴-수-있나-소요-시간과-비용)).
+
 ## 전체 절차
 
 설치부터 최종 리포트까지의 순서입니다. 명령의 세부 옵션은 각 단계의 링크를 보세요.
