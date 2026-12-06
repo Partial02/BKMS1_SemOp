@@ -8,7 +8,7 @@ Needs PostgreSQL 15+ (regexp_instr) with the pg_trgm extension (bundled with the
 installers) and the psycopg driver (`pip install "psycopg[binary]"`); psql is not needed.
 The CSV is streamed with COPY FROM STDIN, so the server never has to read a local path.
 
-Writes runs/<id>_B2-Q1 and runs/<id>_B2-Q2 with the same tags as the LLM plans
+Writes runs/B2/Q1/<id>_B2-Q1 and runs/B2/Q2/<id>_B2-Q2 (never overwritten: _v2, ... on a clash) with the same tags as the LLM plans
 (child_filter, q1_extract, q1_final, q2_per_left, q2_final). Each "-- @section" of
 b2_postgres.sql is timed separately (meta.json: section_runtime_s). runtime_s of B2-Q1 is
 prepare + q1 and of B2-Q2 is prepare + q2 (prepare = date parsing and the hazard dictionary,
@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from semop.env import load_env  # noqa: E402
+from semop.runlog import new_run_dir  # noqa: E402
 
 SQL_FILE = ROOT / "baselines" / "b2_postgres.sql"
 DEFAULT_DSN = "postgresql://postgres:postgres@localhost:5432/postgres"
@@ -105,10 +106,9 @@ def query(conn, sql: str) -> pd.DataFrame:
     return pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
 
 
-def write_run(out: Path, run_id: str, plan: str, outputs: dict[str, pd.DataFrame], final: pd.DataFrame,
-              runtime: float, extra: dict) -> None:
-    d = out / run_id
-    (d / "outputs").mkdir(parents=True, exist_ok=True)
+def write_run(out: Path, stamp: str, plan: str, outputs: dict[str, pd.DataFrame], final: pd.DataFrame,
+              runtime: float, extra: dict) -> Path:
+    run_id, d = new_run_dir(out, plan, stamp)
     tags = {}
     for i, (tag, df) in enumerate(outputs.items(), 1):
         op_id = f"{i:02d}_SQL"
@@ -122,6 +122,7 @@ def write_run(out: Path, run_id: str, plan: str, outputs: dict[str, pd.DataFrame
             "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "op_tags": tags,
             "model": {"client": "postgres"}, **extra}
     (d / "meta.json").write_text(json.dumps(meta, indent=2))
+    return d
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -167,13 +168,13 @@ def main(argv: list[str] | None = None) -> None:
              "note": "runtime_s = prepare + this query (median over --repeat); CSV load excluded"}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out)
-    write_run(out, f"{stamp}_B2-Q1", "B2-Q1", {"child_filter": child, "q1_extract": extract, "q1_final": q1_final},
+    d1 = write_run(out, stamp, "B2-Q1", {"child_filter": child, "q1_extract": extract, "q1_final": q1_final},
               q1_final, round(sec["prepare"] + sec["q1"], 3), extra)
-    write_run(out, f"{stamp}_B2-Q2", "B2-Q2", {"q2_per_left": per_left, "q2_final": q2_final},
+    d2 = write_run(out, stamp, "B2-Q2", {"q2_per_left": per_left, "q2_final": q2_final},
               q2_final, round(sec["prepare"] + sec["q2"], 3), extra)
     print(q1_final.to_string(index=False))
     print(f"Q2 repeated rate: {(per_left['n_matches'] > 0).mean():.1%}")
-    print(f"-> {out / (stamp + '_B2-Q1')}, {out / (stamp + '_B2-Q2')}  sections: {sec}")
+    print(f"-> {d1}, {d2}  sections: {sec}")
 
 
 if __name__ == "__main__":

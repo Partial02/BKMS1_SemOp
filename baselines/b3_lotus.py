@@ -35,7 +35,6 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -47,6 +46,7 @@ from pipelines import recalls as Q  # noqa: E402
 from semop.data import load_recalls, stratified_sample  # noqa: E402
 from semop.env import load_env  # noqa: E402
 from semop.pricing import cost_usd, is_priced  # noqa: E402
+from semop.runlog import new_run_dir  # noqa: E402
 
 ID = "Recall Number"
 
@@ -242,9 +242,7 @@ def main(argv=None):
     runtime = round(time.perf_counter() - t0, 3)
 
     plan = f"B3-{args.query.upper()}"
-    run_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_{plan}"
-    d = Path(args.out) / run_id
-    (d / "outputs").mkdir(parents=True, exist_ok=True)
+    run_id, d = new_run_dir(args.out, plan)  # runs/B3/Q1/<stamp>_B3-Q1[_vN], never overwritten
     tags = {}
     for i, (tag, frame) in enumerate(outputs.items(), 1):
         tags[f"{i:02d}_LOTUS"] = tag

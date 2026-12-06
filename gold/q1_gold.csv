@@ -128,7 +128,6 @@ Recall Number,hazard_type,harm_reported
 26-342,fall/tip-over,no
 26-332,fall/tip-over,no
 26-324,fall/tip-over,yes
-26-319,magnet ingestion,no
 26-317,battery ingestion,no
 26-315,choking (small parts),no
 26-309,burn/fire,no
@@ -147,15 +146,12 @@ Recall Number,hazard_type,harm_reported
 26-292,choking (small parts),no
 26-291,magnet ingestion,no
 26-290,entrapment/strangulation; fall/tip-over,no
-26-289,magnet ingestion,no
 26-286,other,yes
 26-264,entrapment/strangulation,no
-26-287,magnet ingestion,no
 26-277,head injury,no
 26-275,burn/fire,no
 26-272,choking (small parts),no
 26-266,drowning,no
-26-265,magnet ingestion,no
 26-257,burn/fire,no
 26-254,choking (small parts),no
 26-240,entrapment/strangulation,no

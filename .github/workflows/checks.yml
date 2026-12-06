@@ -1,5 +1,5 @@
 # Runs on every push / pull request: offline tests (mock LLM) and validation of committed gold files
-# (gold/q1_gold.csv, gold/q2_gold.csv, gold/annotators/q*_*.csv). No API key is used.
+# (gold/q1_gold.csv, gold/q2_gold.csv: columns, ids, labels incl. multi-label hazard types). No API key is used.
 name: checks
 
 on:

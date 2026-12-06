@@ -9,18 +9,170 @@ CPSC 리콜 데이터(`data/recalls_recall_listing.csv`)에 대해 Q1·Q2를 실
 
 | 단계 | 누가 / 어디서 | 할 일 | 명령 | 결과 |
 |---|---|---|---|---|
-| 1. 설치 | 실험 PC | 가상환경, 패키지, 오프라인 테스트 | `pip install -r requirements.txt` → `python -m pytest -q tests` | 테스트 통과 ([설치](#설치)) |
+| 1. 설치 | 실험 PC | 레포 받기, 가상환경, 패키지, 오프라인 테스트, (B2) PostgreSQL | `pip install -r requirements.txt` → `python -m pytest -q tests` | 테스트 통과 ([처음부터 실행하기](#처음부터-실행하기-팀원용)) |
 | 2. 비용 추정 | 실험 PC | 모의 LLM으로 계획 확인과 비용 추정 (API 호출 없음) | `python -m scripts.run_experiment --plans all --dry-run` | `runs/dry_run/` ([실행 계획](#실행-계획)) |
 | 3. API 키 | 실험 PC | `.env.example`을 `.env`로 복사해 키(와 B2용 `B2_PG_DSN`) 입력 | `Copy-Item .env.example .env` | ([API 키](#1-api-키)) |
 | 4. 시험 실행 | 실험 PC | 작은 표본으로 실제 API 확인, 토큰·파싱 실패율 점검 | `... --sample 20 0 0 --budget 0.05 --out runs_smoke` | `runs_smoke/` ([순서](#2-순서)) |
-| 5. 본 실험 | 실험 PC | Q1 네 계획, Q2 표본 비교, Q2+O1 전체 (+ B2, B3) | `python -m scripts.run_experiment --plans ... --budget ... --evaluate` | `runs/<run>/`, 임시 리포트 `reports/<시각>/` ([순서](#2-순서)) |
-| 6. 정답 라벨링 | 팀원 각자 | 라벨링 시트 생성 → 채우기 → 검사 → 일치도 → 확정본 | `python -m scripts.gold_tools sheet/check/agree ...` | `gold/annotators/`, `gold/q1_gold.csv`, `gold/q2_gold.csv` ([gold/README.md](gold/README.md)) |
-| 7. 정답 올리기 | 팀원 | 확정본 commit & push | `git push` | GitHub Actions가 테스트와 정답 형식 검사 |
+| 5. 본 실험 | 실험 PC | Q1 네 계획, Q2 표본 비교, Q2+O1 전체 (+ B2, B3) | `python -m scripts.run_experiment --plans ... --budget ... --evaluate` | `runs/<B0~B3>/<Q1~Q2>/<run>/`, 임시 리포트 `reports/<시각>/` ([순서](#2-순서)) |
+| 6. 정답 | 팀 (완료) | 합의한 정답 `gold/q1_gold.csv`, `gold/q2_gold.csv` 형식 검사 | `python -m scripts.gold_tools check` | `gold/q1_gold.csv`, `gold/q2_gold.csv` ([gold/README.md](gold/README.md)) |
+| 7. 정답 수정 시 | 팀원 | 고친 정답 commit & push | `git push` | GitHub Actions가 테스트와 정답 형식 검사 |
 | 8. 최종 채점 | 실험 PC (`runs/`가 있는 곳) | `git pull` 후 저장된 run 전체를 정답으로 다시 채점 (API 재호출 없음) | `python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final` | `reports/final/report.md`, `summary.csv` 등 ([지표 계산](#5-지표-계산과-통계-정리)) |
 
-- 5단계의 `--evaluate`는 그 시점의 정답(확정본이 없으면 Q1 초안)으로 바로 채점합니다. 정답이 바뀌면 8단계만 다시 하면 됩니다.
-- 정답은 일부만 라벨링된 상태로 올려도 됩니다. 채점은 라벨이 있는 리콜만으로 하고, 리포트 머리에 라벨링 진행률이 나옵니다.
+- 5단계의 `--evaluate`는 그 시점의 정답으로 바로 채점합니다. 정답이 바뀌면 8단계만 다시 하면 됩니다.
+- 위험 유형 정답은 여러 개일 수 있어(multi-label) 위험 유형 지표를 @1(첫 번째 정답과 일치)과 @K(앞의 K개 중 하나와 일치, 기본 K=3, `--k`로 변경)로 함께 냅니다.
 - `runs/`와 `reports/`는 git에 올라가지 않습니다(용량). 보고서에 쓸 결과는 `reports/final/`의 표를 옮기거나 따로 공유하세요.
+
+## 처음부터 실행하기 (팀원용)
+
+자기 PC나 서버에서 처음 돌리는 팀원을 위한 순서입니다. 위에서부터 그대로 따라 하면 됩니다.
+명령은 저장소 루트(`BKMS1_SemOp/`)에서 실행합니다. Windows는 PowerShell, Linux·macOS는 bash 기준입니다.
+
+### 0. 준비물
+
+| 항목 | 필요한 곳 | 비고 |
+|---|---|---|
+| Python 3.12 | 전부 | CI와 개발 PC에서 쓰는 버전 |
+| Git | 레포 받기 | VS Code만 써도 됨(아래 1번) |
+| Anthropic API 키 | Q1·Q2, B3 | `.env`에 넣음. 계정의 분당 요청 한도는 [소요 시간](#서버-없이-돌릴-수-있나-소요-시간과-비용) 참고 |
+| PostgreSQL 15 이상 + `pg_trgm` | B2만 | 아래 3번. B2를 안 돌리면 건너뜀 |
+
+### 1. 레포 받기
+
+```bash
+git clone https://github.com/Partial02/BKMS1_SemOp.git
+cd BKMS1_SemOp
+```
+
+- **VS Code에서:** `Ctrl+Shift+P` → `Git: Clone` → 위 주소 입력 → 폴더 열기. 터미널은 `` Ctrl+` ``.
+- **원격 서버에서:** VS Code 확장 **Remote - SSH**로 서버에 접속한 뒤 같은 방법으로 clone 하면, 아래 명령이 모두 서버에서 실행됩니다.
+- 이미 받아 두었다면 `git pull`로 최신 상태를 맞춥니다.
+
+### 2. 가상환경, 패키지, 오프라인 테스트
+
+```powershell
+# Windows (PowerShell)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # 실행 정책 오류가 나면: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -r requirements.txt
+python -m pytest -q tests              # API 호출 없음. 모두 passed가 나와야 함
+```
+
+```bash
+# Linux / macOS
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m pytest -q tests
+```
+
+VS Code에서는 `Ctrl+Shift+P` → `Python: Select Interpreter` → `.venv`를 고르면 새 터미널이 자동으로 가상환경을 켭니다.
+
+### 3. PostgreSQL 설치 (B2만 필요)
+
+B2는 PostgreSQL **서버**가 있어야 합니다. 클라이언트 `psql`은 필요 없습니다(파이썬 드라이버 `psycopg`가 `requirements.txt`에 포함). 설치 때 정한 `postgres` 사용자 비밀번호를 기억해 두세요.
+
+| 환경 | 설치 방법 |
+|---|---|
+| Windows | `winget install -e --id PostgreSQL.PostgreSQL.17` (관리자 권한 창 승인). 또는 [EDB 설치 프로그램](https://www.postgresql.org/download/windows/)에서 받아 기본값으로 설치. `pg_trgm` 포함. **이 방법으로 실제 확인함** |
+| macOS | `brew install postgresql@17` → `brew services start postgresql@17`. 기본 사용자는 macOS 계정 이름이고 비밀번호가 없으므로 DSN은 `postgresql://<계정>@localhost:5432/postgres` |
+| Ubuntu 24.04 | `sudo apt install postgresql postgresql-contrib` (16 버전) → `sudo -u postgres psql -c "ALTER USER postgres PASSWORD '비밀번호';"` |
+| Ubuntu 22.04 이하 | 기본 패키지가 14라 부족합니다. [PostgreSQL 공식 apt 저장소](https://www.postgresql.org/download/linux/ubuntu/)를 추가한 뒤 `sudo apt install postgresql-17` |
+| sudo 없는 서버 | Docker가 있으면 `docker run -d --name semop-pg -e POSTGRES_PASSWORD=비밀번호 -p 5432:5432 postgres:17`. 없으면 conda: `conda install -c conda-forge postgresql` → `initdb -D ~/pgdata -U postgres -W` → `pg_ctl -D ~/pgdata -l ~/pg.log start` |
+
+- **VS Code 확장(Microsoft의 `PostgreSQL`, `SQLTools` 등)은 DB를 들여다보는 클라이언트일 뿐 서버가 아닙니다.** 위 방법으로 서버를 설치한 뒤, 원하면 확장으로 접속해 `b2` 스키마 테이블을 볼 수 있습니다(호스트 `localhost`, 포트 5432, 사용자 `postgres`).
+- 이미 다른 PostgreSQL이 5432 포트를 쓰고 있으면 그 서버를 그대로 써도 됩니다(15 이상이면). B2는 실행할 때마다 `b2` 스키마만 지우고 다시 만듭니다.
+
+### 4. `.env` 작성
+
+```powershell
+Copy-Item .env.example .env     # Linux/macOS: cp .env.example .env
+```
+
+`.env`를 열어 두 줄을 채웁니다(`.env`는 커밋되지 않음).
+
+```dotenv
+ANTHROPIC_API_KEY=sk-ant-...
+B2_PG_DSN=postgresql://postgres:<3번에서 정한 비밀번호>@localhost:5432/postgres
+```
+
+### 5. 연결 확인
+
+```bash
+python -m baselines.run_b2 --check
+# PostgreSQL 17.x, pg_trgm available.   ← 이렇게 나오면 성공
+```
+
+`Cannot connect`가 나오면 서버가 켜져 있는지(Windows: `Get-Service postgresql*`), `.env`의 비밀번호가 맞는지 확인하세요.
+
+### 6. 실험 실행 (한 번에)
+
+모든 실행에 **`--thinking off --effort low --concurrency 16`을 똑같이** 줍니다. 계획 간, 팀원 간 비용과 시간을 비교하려면 설정이 같아야 합니다.
+API는 항상 실시간으로 호출하고 Batch API는 쓰지 않습니다(따로 끌 옵션 없음. latency 측정이 섞이지 않게 하려는 것).
+결과는 `runs/<B0~B3>/<Q1~Q2>/<시각>_<계획>/`에 쌓이고 이전 결과를 덮어쓰지 않으므로, 아래 블록을 한꺼번에 붙여 넣어도 되고 중간에 끊겼다면 그 줄부터 다시 실행하면 됩니다.
+
+```powershell
+# 공통 설정 (PowerShell. bash는 아래 블록)
+$S = @("--thinking", "off", "--effort", "low", "--concurrency", "16")
+
+# (1) 시험 실행: 수 초, 수 센트. runs_smoke/에 따로 저장
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke @S
+python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke @S
+
+# (2) B0·B1, Q1: 네 계획, 전체 데이터
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 @S
+
+# (3) B0·B1, Q2: 최적화 전후를 같은 층화 표본에서
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 @S
+
+# (4) B2: SQL (LLM 없음)
+python -m baselines.run_b2 --theta 0.3 --repeat 3
+
+# (5) B1, Q2+O1 전체 (약 154만 쌍, 시간이 매우 오래 걸림. 아래 표 참고)
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 @S
+
+# (6) 채점: runs/ 아래 전부
+python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
+```
+
+```bash
+# 같은 내용 (bash)
+S="--thinking off --effort low --concurrency 16"
+python -m scripts.run_experiment --plans Q1+O1+O2 --sample 20 0 0 --budget 0.05 --out runs_smoke $S
+python -m scripts.run_experiment --plans Q2+O1 --sample 5 50 0 --budget 0.1 --out runs_smoke $S
+python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 $S
+python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 $S
+python -m baselines.run_b2 --theta 0.3 --repeat 3
+python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40 $S
+python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
+```
+
+- (1) 뒤에는 `runs_smoke/B1/Q1/<run>/operators.csv`에서 파싱 실패율(`parse_failure_rate`)이 0에 가까운지 확인하고 넘어가세요.
+- 서버에서 오래 돌릴 때는 SSH가 끊겨도 계속 돌도록 `tmux`(또는 `nohup ... &`) 안에서 실행하세요.
+- B3(LOTUS)는 별도 가상환경이 필요합니다. [B3](#b3-lotus) 절을 보고, 마찬가지로 `--thinking off --effort low --concurrency 16`을 주세요.
+
+### 7. 결과 공유
+
+`runs/`와 `reports/`는 git에 올라가지 않습니다. 실험한 사람이 `runs/` 폴더를 압축해 공유하고, 받은 사람은 자기 `runs/` 아래에 풀면 됩니다(폴더 이름에 시각이 있어 겹치지 않음). 그다음 6번의 (6)으로 다시 채점합니다. 채점은 API를 호출하지 않습니다.
+
+### 서버 없이 돌릴 수 있나: 소요 시간과 비용
+
+계산은 전부 Anthropic 서버에서 하고, 로컬은 요청을 보내고 결과를 받아 적기만 합니다. 그래서 **CPU, GPU, 메모리는 노트북으로 충분합니다.** 걸리는 것은 **시간**(얼마나 오래 켜 두어야 하나)과 **API 계정의 분당 요청 한도**입니다.
+
+아래 시간은 실측치로 계산했습니다. 시험 실행(`--thinking off`)에서 호출당 지연 중앙값이 1.3초였고, 동시 16개면 약 12 호출/초(분당 약 740회)입니다. 비용은 dry run 추정치(Haiku 5.5 표준가)입니다.
+
+| 단계 | LLM 호출 | 예상 시간 | 예상 비용 | 노트북 |
+|---|---|---|---|---|
+| (1) 시험 실행 | 수십 | 1분 미만 | < $0.01 | 가능 |
+| (2) Q1 네 계획 | 약 3.5만 | 약 50분 | 약 $1.3 | 가능 |
+| (3) Q2, Q2+O1 표본 | 약 17만 | 약 4시간 | 약 $2.5 | 가능 (전원 연결, 절전 끔) |
+| (4) B2 | 0 | 1분 미만 (실측 약 10초) | $0 | 가능 |
+| (5) Q2+O1 전체 | 약 154만 | **약 35시간** | 약 $23 | 현실적으로 어려움 |
+| B3 Q1·Q2 | 측정 전 | Q1은 (2)와 비슷한 규모로 예상 | 측정 전 | Q1 가능. Q2 cascade는 첫 실행 때 임베딩 모델을 받고 CPU로 계산해 조금 더 걸림 |
+
+- **(1)~(4)와 B3는 서버 없이 노트북으로 충분히 돌릴 수 있습니다.** 다 합쳐 반나절 정도입니다. 다만 실행 중에는 절전 모드를 끄고 네트워크를 유지해야 합니다.
+- **(5)는 하루 반 동안 끊김 없이 켜 두어야 합니다.** 중간에 끊기면 이어서 돌리는 기능이 없어 처음부터 다시 해야 하므로, 항상 켜져 있는 서버(또는 PC)에서 `tmux`로 돌리는 것이 맞습니다. 분당 한도가 높은 계정이면 `--concurrency`를 올려 줄일 수 있지만, 그러면 다른 계획과 시간 비교가 어긋납니다.
+- **분당 요청 한도:** 동시 16개는 분당 약 740회를 보냅니다. 새로 만든 API 계정은 한도가 이보다 낮을 수 있어, 그러면 429 오류와 재시도로 훨씬 느려집니다. 실행 전에 Anthropic Console의 Limits 페이지에서 확인하세요.
+- **시간 비교는 한 컴퓨터에서:** `runtime_s`는 컴퓨터와 네트워크에 따라 달라집니다. 보고서에서 계획끼리 시간을 비교할 run들은 같은 컴퓨터, 같은 설정으로 돌린 것만 쓰세요. 다른 팀원 PC의 run은 비용과 품질 지표(호출 수, 토큰, F1 등)를 확인하거나 재현하는 데 씁니다.
 
 ## 구성
 
@@ -35,19 +187,18 @@ semop/
   llm.py              Anthropic / OpenAI / Gemini(OpenAI 호환) / Mock 클라이언트 (캐시 없음)
   env.py              .env에서 API 키와 B2 DSN 읽기
   prompts.py, parsing.py, predicates.py, schema.py, data.py, pricing.py, mock.py
-  eval/metrics.py     F1, Macro-F1, 최종 답 오차, 계획 간 일치율, 비용 요약
-  eval/gold.py        정답 파일 형식·정규화·검증, 라벨러 간 일치도(Cohen's kappa)
+  eval/metrics.py     F1, 위험 유형 accuracy/Macro-F1 @1·@K, 최종 답 오차, 계획 간 일치율, 비용 요약
+  eval/gold.py        정답 파일 형식·정규화·검증 (multi-label 위험 유형)
 pipelines/recalls.py  Q1·Q2 지시문, 라벨, 6개 실행 계획
 scripts/
   run_experiment.py   계획 실행(실제 API 또는 --dry-run)
   evaluate.py         지표 계산과 답 정리 → reports/<…>/report.md, summary.csv, operators.csv, q1/q2_answers.csv
-  build_gold.py       정답 초안 생성(다른 모델로 2차 라벨링, 검수 대상 추출)
-  gold_tools.py       라벨링 시트 생성(sheet), 정답 파일 검사(check), 라벨러 간 일치도(agree)
+  build_gold.py       다른 모델로 2차 라벨링해 정답과 다른 건 추출(선택)
+  gold_tools.py       정답 파일 검사(check)
 baselines/
   b2_postgres.sql, run_b2.py   B2: 비LLM SQL
   b3_lotus.py                  B3: LOTUS (별도 환경 requirements-b3.txt)
-gold/                   정답 파일: q1_gold.csv, q2_gold.csv(확정본, 채점에 자동 사용), annotators/(라벨러별),
-                        q1_gold_draft.csv(초안). 형식과 작업 순서는 gold/README.md
+gold/                   정답 파일: q1_gold.csv, q2_gold.csv(채점에 자동 사용). 형식은 gold/README.md
 .github/workflows/      push마다 오프라인 테스트 + 정답 파일 검사
 tests/                  모의 LLM으로 돌리는 테스트
 ```
@@ -170,7 +321,7 @@ python -m scripts.run_experiment --plans Q2+O1 --no-log-prompts --budget 40
 ### 4. 결과 확인
 
 실행하면 콘솔에 실행 계획, 호출 수·토큰·비용·시간, 최종 표가 나옵니다.
-파일은 `runs/<날짜-시각>_<계획>/`에 저장됩니다(예: `runs/20261202-132844_Q1_O1_O2/final.csv`). 구성은 아래 [로그와 출력](#로그와-출력)을 보세요.
+파일은 `runs/<베이스라인>/<질의>/<날짜-시각>_<계획>/`에 저장됩니다(예: `runs/B1/Q1/20261202-132844_Q1_O1_O2/final.csv`). 베이스라인은 B0 = 최적화 없는 `Q1`·`Q2`, B1 = `+O1`/`+O2` 계획, B2 = SQL, B3 = LOTUS입니다. 같은 이름의 폴더가 이미 있으면(같은 초에 다시 실행 등) `_v2`, `_v3`…을 붙여 새로 만들므로 이전 결과를 덮어쓰지 않습니다. 구성은 아래 [로그와 출력](#로그와-출력)을 보세요.
 
 ### 5. 지표 계산과 통계 정리
 
@@ -181,8 +332,8 @@ python -m scripts.run_experiment --plans Q1 Q1+O1 Q1+O2 Q1+O1+O2 --budget 5 --ev
 python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 10 --evaluate
 ```
 
-- 정답 파일은 지정하지 않으면 `gold/q1_gold.csv`, 없으면 `gold/q1_gold_draft.csv`(초안이라고 경고 출력), Q2는 `gold/q2_gold.csv`가 있을 때만 씁니다. `--gold-q1`, `--gold-q2`에 경로나 `none`을 주어 바꿀 수 있고, 리포트 위치는 `--report-out`입니다.
-- 정답 파일은 읽을 때 검사·정규화합니다(`TRUE`/`yes`/`1` 같은 표기, 대소문자 차이 허용). 형식 오류가 있으면 채점을 멈추고 이유를 출력합니다. 일부만 라벨링된 파일은 라벨이 있는 리콜만으로 채점합니다.
+- 정답 파일은 지정하지 않으면 `gold/q1_gold.csv`, `gold/q2_gold.csv`를 씁니다. `--gold-q1`, `--gold-q2`에 경로나 `none`을 주어 바꿀 수 있고, 리포트 위치는 `--report-out`입니다.
+- 정답 파일은 읽을 때 검사·정규화합니다(`TRUE`/`yes`/`1` 같은 표기, 대소문자 차이 허용). 형식 오류가 있으면 채점을 멈추고 이유를 출력합니다. Q1은 2026 리콜 전체(정답 파일에 없으면 어린이 제품 아님)로, Q2는 정답 파일에 있는 리콜로 채점합니다. 위험 유형 @K의 K는 `--k`(기본 3).
 - 최적화 효과와 계획 간 일치율은 **같은 명령에서 최적화 전 계획(Q1 또는 Q2)도 함께 돌렸을 때만** 계산됩니다.
 
 **방법 B: 여러 번에 나눠 돌린 run을 한꺼번에.** 실험이 다 끝난 뒤 최종 표를 만들 때 씁니다(B2·B3 run도 같은 폴더에 있으면 함께 평가).
@@ -191,10 +342,10 @@ python -m scripts.run_experiment --plans Q2 Q2+O1 --sample 10 300 100 --budget 1
 python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 ```
 
-**방법 C: 정답을 나중에 올렸을 때.** 팀원이 `gold/q1_gold.csv`, `gold/q2_gold.csv`를 push하면 `git pull` 후 방법 B를 그대로 다시 실행합니다. API를 다시 호출하지 않고 이미 저장된 run의 행 단위 출력으로 채점합니다. 단 `runs/`는 git에 올라가지 않으므로 실험을 돌린 PC에서 실행하거나, run 폴더를 따로 공유해야 합니다. 정답 파일 만들기·검사·일치도는 [gold/README.md](gold/README.md)를 보세요.
+**방법 C: 정답을 나중에 올렸을 때.** 팀원이 `gold/q1_gold.csv`, `gold/q2_gold.csv`를 push하면 `git pull` 후 방법 B를 그대로 다시 실행합니다. API를 다시 호출하지 않고 이미 저장된 run의 행 단위 출력으로 채점합니다. 단 `runs/`는 git에 올라가지 않으므로 실험을 돌린 PC에서 실행하거나, run 폴더를 따로 공유해야 합니다. 정답 파일 형식과 검사는 [gold/README.md](gold/README.md)를 보세요.
 
-- `--runs`에는 run 폴더, 상위 폴더(`runs`: 바로 아래 run 폴더 전부), 글롭(`runs/2026*_Q1*`)을 줄 수 있습니다. 글롭은 스크립트가 직접 펼치므로 PowerShell에서도 그대로 됩니다.
-- `runs/dry_run/`은 `runs`의 바로 아래 run 폴더가 아니라서 포함되지 않습니다. 시험 실행은 `runs_smoke/`에 따로 두었으므로 섞이지 않습니다.
+- `--runs`에는 run 폴더, 상위 폴더(`runs`: 하위 폴더를 재귀로 찾아 run 폴더 전부, `runs/B1`처럼 일부만도 가능), 글롭(`runs/B*/Q1/2026*`)을 줄 수 있습니다. 글롭은 스크립트가 직접 펼치므로 PowerShell에서도 그대로 됩니다.
+- 상위 폴더를 재귀로 찾을 때 `dry_run/`, `gold/` 폴더는 건너뜁니다(직접 지정하면 포함). 시험 실행은 `runs_smoke/`에 따로 두었으므로 섞이지 않습니다.
 - 표본 run은 그 표본의 2026 리콜만 정답과 비교합니다(평가 대상 건수가 표에 나옴).
 
 **출력** (`reports/<…>/`):
@@ -212,15 +363,15 @@ python -m scripts.evaluate --runs runs --n-all 10114 --out reports/final
 1. **Cost**: run별 LLM 호출 수, 입출력 토큰, 금액, 실행 시간, 파싱 실패율
 2. **Optimisation effect**: 최적화 전 계획 대비 호출 수·금액·시간 (예: `920 -> 78 (-91.5%)`)
 3. **Cost per LLM operator**: 연산자별 행 수 변화와 호출 수 (O1·O2가 어느 연산자에서 호출을 줄였는지)
-4. **Q1 quality**: 어린이 제품 판정 F1(P/R), 위험 유형 Macro-F1(정확도), 피해 보고 F1, 건수 MAE, 피해 보고 비율 예측/정답(오차 %p)
-5. **Q2 quality**: 반복 여부 F1(P/R), 반복 비율 예측/정답(오차 %p), 최다 반복 위험 예측/정답
+4. **Q1 quality**: 어린이 제품 판정 F1(P/R), 위험 유형 정확도(Macro-F1) @1 / @K, 피해 보고 F1, 건수 MAE @1 / @K, 피해 보고 비율 예측/정답(오차 %p)
+5. **Q2 quality**: 반복 여부 F1(P/R), 반복 비율 예측/정답(오차 %p), 위험 유형 정확도(Macro-F1) @1 / @K, 최다 반복 위험 예측/정답 @1 / @K
 6. **Agreement**: 최적화 전 계획과의 판정 일치율과 불일치 건수
 7. **Q1 answer / Q2 answer**: 질의의 최종 답을 run별로 나란히, 마지막 열은 정답, 마지막 행은 합계
 8. 표본으로 돌린 최적화 전 Q2의 전체 데이터 비용 외삽치
 
 ## 베이스라인 B2, B3
 
-결과는 LLM 계획과 같은 형식의 run 폴더(`runs/<시각>_B2-Q1` 등)로 저장되므로 `scripts.evaluate --runs runs`가 함께 채점합니다.
+결과는 LLM 계획과 같은 형식의 run 폴더(`runs/B2/Q1/<시각>_B2-Q1` 등)로 저장되므로 `scripts.evaluate --runs runs`가 함께 채점합니다.
 
 ### B2: PostgreSQL (LLM 없음)
 
@@ -284,7 +435,7 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 ## 로그와 출력
 
-`runs/<run_id>/`
+`runs/<B0~B3>/<Q1|Q2>/<run_id>/`
 - `calls.jsonl.gz`: 호출(재시도 포함) 하나당 한 줄. run_id, plan, op_id, row_id 또는 left_id/right_id, 프롬프트, raw 응답, 파싱 값, parse_ok, 입출력 토큰, 비용, latency, 시각, stop_reason, 에러.
 - `operators.csv`: 연산자별 입출력 행 수, 호출 수, 토큰, 비용, 파싱 실패율, 실행 시간.
 - `outputs/<op_id>_<tag>.csv`: 행 단위 출력(정답·다른 계획과 `Recall Number`로 조인).
@@ -294,8 +445,9 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 | 구분 | 지표 |
 |---|---|
-| Q1 | 어린이 제품 판정 F1(P/R), 위험 유형 Macro-F1(두 쪽 모두 어린이 제품으로 본 행), 피해 보고 F1(같은 행), 유형별 건수 MAE, 전체 피해 보고 비율 오차(%p) |
-| Q2 | 2026 리콜별 반복 여부 F1(P/R), 반복 비율 오차(%p), 최다 반복 위험 일치 |
+| Q1 | 어린이 제품 판정 F1(P/R), 위험 유형 accuracy·Macro-F1 @1/@K(두 쪽 모두 어린이 제품으로 본 행), 피해 보고 F1(같은 행), 유형별 건수 MAE @1/@K, 전체 피해 보고 비율 오차(%p) |
+| Q2 | 2026 리콜별 반복 여부 F1(P/R), 반복 비율 오차(%p), 위험 유형 accuracy·Macro-F1 @1/@K, 최다 반복 위험 일치 @1/@K |
+| @K | 위험 유형 정답은 순서 있는 목록(첫 번째 = 주 위험). @1은 첫 번째와 같아야 정답, @K는 앞의 K개 중 하나면 정답. 건수 MAE·최다 위험도 같은 규칙으로 행마다 정답 라벨을 정한 뒤 계산 |
 | 비용 | LLM 호출 수, 입출력 토큰, 금액, 실행 시간, 파싱 실패율, 연산자별 분해, 최적화 전 대비 비율 |
 | 계획 간 | 같은 데이터에서 돌린 최적화 전 계획과의 판정 일치율과 불일치 건수 |
 
@@ -304,7 +456,6 @@ pairs = semop.sem_join(left, right, "{product_type:left} and {product_type:right
 
 ## 주의
 
-- 확정 정답(`gold/q1_gold.csv`, `gold/q2_gold.csv`)은 아직 없습니다. 그전까지 Q1은 검수 전 초안 `gold/q1_gold_draft.csv`로 채점되고, Q2 품질 지표는 나오지 않습니다(비용·일치율·답 표는 나옴).
-- `gold/q1_gold_draft.csv`는 검수 전 초안입니다(`gold/README.md` 참고). 특히 위험 유형 라벨은 키워드 규칙으로 1차 분류한 뒤 손으로 고친 것이라 B2(키워드 규칙)에 유리하게 편향돼 있을 수 있습니다.
+- Q2 정답은 2026 리콜 중 100건만 라벨링돼 있어, Q2 품질 지표는 그 100건(표본 run이면 표본과 겹치는 건)으로만 계산됩니다.
 - `baselines/b3_lotus.py`는 실제 API로는 아직 실행해 보지 않았습니다([B3](#b3-lotus) 참고).
 - 데이터 로딩 시 `Recall Number`가 비었거나 중복된 27행을 제외해 10,114행을 씁니다.

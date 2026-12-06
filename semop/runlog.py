@@ -1,8 +1,16 @@
 """Run logging: one record per LLM call, one summary per operator, row-level outputs.
 
+Run directories are grouped by baseline and query (``run_group``) and never overwritten
+(``new_run_dir`` adds _v2, _v3, ... when the name is taken)::
+
+    runs/B0/Q1/<run_id>/       unoptimised plans Q1, Q2
+    runs/B1/Q1/<run_id>/       ablation: Q1+O1, Q1+O2, Q1+O1+O2, Q2+O1
+    runs/B2/Q2/<run_id>/       non-LLM SQL baseline (baselines/run_b2.py)
+    runs/B3/Q1/<run_id>/       LOTUS baseline (baselines/b3_lotus.py)
+
 Layout of a run directory::
 
-    runs/<run_id>/
+    <run_id>/
         meta.json              plan, settings, model, plan before/after optimisation, totals
         calls.jsonl.gz         one line per LLM call attempt (retries included)
         operators.csv          one line per executed operator
@@ -25,6 +33,35 @@ from pathlib import Path
 import pandas as pd
 
 from semop.pricing import cost_usd
+
+
+def run_group(plan: str) -> Path:
+    """Sub-directory for a plan: B0/Q1, B1/Q2, B2/Q1, B3/Q2; '.' for other names (gold, tests)."""
+    if plan.startswith(("B2-", "B3-")):
+        b, q = plan.split("-", 1)
+        return Path(b) / q.upper()
+    if plan in ("Q1", "Q2"):
+        return Path("B0") / plan
+    if plan[:2] in ("Q1", "Q2") and "+O" in plan:
+        return Path("B1") / plan[:2]
+    return Path(".")
+
+
+def new_run_dir(out_dir: str | Path, plan: str, stamp: str | None = None) -> tuple[str, Path]:
+    """Create <out_dir>/<run_group(plan)>/<stamp>_<plan>[_vN]/outputs; never reuses an existing directory."""
+    stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
+    parent = Path(out_dir) / run_group(plan)
+    parent.mkdir(parents=True, exist_ok=True)
+    base = f"{stamp}_{plan.replace('+', '_')}"
+    for n in range(1, 1000):
+        run_id = base if n == 1 else f"{base}_v{n}"
+        try:
+            (parent / run_id).mkdir()
+        except FileExistsError:
+            continue
+        (parent / run_id / "outputs").mkdir()
+        return run_id, parent / run_id
+    raise RuntimeError(f"too many runs named {base} in {parent}")
 
 
 def _now() -> str:
@@ -111,8 +148,11 @@ class RunLogger:
         self.dir: Path | None = None
         self._calls_fh = None
         if out_dir is not None:
-            self.dir = Path(out_dir) / self.run_id
-            (self.dir / "outputs").mkdir(parents=True, exist_ok=True)
+            if run_id is None:
+                self.run_id, self.dir = new_run_dir(out_dir, plan_name)
+            else:
+                self.dir = Path(out_dir) / self.run_id
+                (self.dir / "outputs").mkdir(parents=True, exist_ok=True)
             self._calls_fh = gzip.open(self.dir / "calls.jsonl.gz", "wt", encoding="utf-8")
 
     # ---- operators -------------------------------------------------------

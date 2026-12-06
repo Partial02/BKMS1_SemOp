@@ -1,8 +1,9 @@
 """Helpers for building gold labels with a second, stronger model, followed by human review.
 
-q1  Label every 2026 recall (is_child, hazard_type, harm_reported) with --model (default
-    claude-sonnet-5-5) and compare with gold/q1_gold_draft.csv. Rows where the two disagree
-    are written to gold/q1_review.csv for a human to decide.
+q1  Label every 2026 recall (children's product?, hazard_type, harm_reported) with --model (default
+    claude-sonnet-5-5); the children's products go to gold/q1_gold_model.csv in the q1_gold.csv format.
+    If gold/q1_gold.csv exists, the recalls where the model disagrees with it (children's product,
+    hazard type not among the gold labels, harm reported) go to gold/q1_review.csv.
 
     python -m scripts.build_gold q1 --budget 3
 
@@ -30,6 +31,7 @@ import semop  # noqa: E402
 from pipelines import recalls as Q  # noqa: E402
 from semop.data import load_recalls  # noqa: E402
 from semop.env import load_env  # noqa: E402
+from semop.eval.gold import load_gold  # noqa: E402
 from semop.llm import make_client  # noqa: E402
 from semop.runlog import RunLogger  # noqa: E402
 
@@ -48,15 +50,22 @@ def gold_q1(args, df: pd.DataFrame) -> None:
     rec.finish(int(child["is_child"].sum()), len(ext))
     lab = child[[ID, "is_child"]].merge(ext[[ID, "hazard_type", "harm_reported"]], on=ID, how="left")
     logger.finish(lab, {"model": semop.settings.lm.describe()})
-    lab.to_csv(Path(args.gold_dir) / "q1_gold_model.csv", index=False)
-    draft_path = Path(args.gold_dir) / "q1_gold_draft.csv"
-    if draft_path.exists():
-        draft = pd.read_csv(draft_path)
-        m = draft.merge(lab, on=ID, suffixes=("_draft", "_model"))
-        diff = (m["is_child_draft"] != m["is_child_model"]) | (
-            m["is_child_draft"] & m["is_child_model"]
-            & ((m["hazard_type_draft"] != m["hazard_type_model"]) | (m["harm_reported_draft"] != m["harm_reported_model"])))
-        review = m[diff].merge(y, on=ID)
+    model = lab[lab["is_child"]][[ID, "hazard_type", "harm_reported"]]
+    model.to_csv(Path(args.gold_dir) / "q1_gold_model.csv", index=False)
+    gold_path = Path(args.gold_dir) / "q1_gold.csv"
+    if gold_path.exists():
+        gold, chk = load_gold(gold_path, "q1", data=df)
+        if not chk.ok:
+            print(chk.summary())
+            return
+        m = gold.merge(lab, on=ID, how="left", suffixes=("_gold", "_model"))
+        m["is_child_model"] = m["is_child_model"].fillna(False).astype(bool)
+        both = m["is_child_gold"] & m["is_child_model"]
+        hz_off = [isinstance(h, str) and h not in g if isinstance(g, tuple) else False
+                  for g, h in zip(m["hazard_types"], m["hazard_type_model"])]
+        diff = (m["is_child_gold"] != m["is_child_model"]) | (
+            both & (pd.Series(hz_off, index=m.index) | (m["harm_reported_gold"] != m["harm_reported_model"])))
+        review = m[diff].drop(columns=["hazard_types"]).merge(y, on=ID)
         review.to_csv(Path(args.gold_dir) / "q1_review.csv", index=False)
         print(f"{int(diff.sum())} of {len(m)} rows disagree -> {args.gold_dir}/q1_review.csv")
 

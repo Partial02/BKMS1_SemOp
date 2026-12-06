@@ -63,9 +63,9 @@ def main(argv: list[str] | None = None) -> list[dict]:
                     help="allow the unoptimised Q2 plan on the full data (about 1e8 join pairs)")
     ap.add_argument("--evaluate", action="store_true",
                     help="after the runs, compute metrics on them (scripts.evaluate) and write a report")
-    ap.add_argument("--gold-q1", default=None,
-                    help="for --evaluate: path, auto (gold/q1_gold.csv, else the draft) or none")
-    ap.add_argument("--gold-q2", default=None, help="for --evaluate: path, auto (gold/q2_gold.csv if it exists) or none")
+    ap.add_argument("--gold-q1", default=None, help="for --evaluate: path, auto (gold/q1_gold.csv) or none")
+    ap.add_argument("--gold-q2", default=None, help="for --evaluate: path, auto (gold/q2_gold.csv) or none")
+    ap.add_argument("--k", type=int, default=3, help="for --evaluate: K of the multi-label hazard scores (@1, @K)")
     ap.add_argument("--report-out", default=None, help="for --evaluate; default reports/<timestamp>")
     args = ap.parse_args(argv)
 
@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> list[dict]:
                        "seed": args.seed, "rows": len(df)}
 
     out_dir = Path(args.out) / ("dry_run" if args.dry_run else "")
-    summaries = []
+    summaries, run_dirs = [], []
     for name in plans:
         if name == "Q2" and not args.sample and not args.force_full_q2:
             print(f"\n=== Q2 skipped: unsampled it would judge {len(df) ** 2:,} join pairs. Run it with --sample "
@@ -115,12 +115,13 @@ def main(argv: list[str] | None = None) -> list[dict]:
             print(status)
         summary = logger.finish(final, meta, status)
         summaries.append(summary)
+        run_dirs.append(str(logger.dir))
         print(f"-> {logger.dir}  calls={summary['llm_calls']}  in={summary['input_tokens']}  "
               f"out={summary['output_tokens']}  cost=${summary['cost_usd']:.4f}  time={summary['runtime_s']}s")
         if final is not None:
             print(final.to_string(index=False))
     if args.evaluate and summaries:
-        evaluate_runs([str(out_dir / s["run_id"]) for s in summaries], args, n_full)
+        evaluate_runs(run_dirs, args, n_full)
     return summaries
 
 
@@ -131,7 +132,8 @@ def evaluate_runs(run_dirs: list[str], args, n_all: int) -> None:
 
     report = args.report_out or str(Path("reports") / datetime.now().strftime("%Y%m%d-%H%M%S"))
     argv = ["--runs", *run_dirs, "--n-all", str(n_all), "--out", report]
-    argv += ["--gold-q1", args.gold_q1 or "auto", "--gold-q2", args.gold_q2 or "auto", "--data", args.data]
+    argv += ["--gold-q1", args.gold_q1 or "auto", "--gold-q2", args.gold_q2 or "auto", "--data", args.data,
+             "--k", str(args.k)]
     print("\n=== evaluate ===")
     evaluate_main(argv)
 
